@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../theme/app_colors.dart';
 
 class AppTextField extends StatelessWidget {
@@ -16,6 +17,13 @@ class AppTextField extends StatelessWidget {
   final FormFieldValidator<String>? validator;
   final String? semanticsLabel;
   final int maxLines;
+  final List<TextInputFormatter>? inputFormatters;
+  final int? maxLength;
+  final bool enabled;
+  final bool readOnly;
+  final FocusNode? focusNode;
+  final ValueChanged<String>? onFieldSubmitted;
+  final AutovalidateMode? autovalidateMode;
 
   const AppTextField({
     super.key,
@@ -33,6 +41,13 @@ class AppTextField extends StatelessWidget {
     this.validator,
     this.semanticsLabel,
     this.maxLines = 1,
+    this.inputFormatters,
+    this.maxLength,
+    this.enabled = true,
+    this.readOnly = false,
+    this.focusNode,
+    this.onFieldSubmitted,
+    this.autovalidateMode,
   });
 
   @override
@@ -54,12 +69,19 @@ class AppTextField extends StatelessWidget {
           const SizedBox(height: 6),
           TextFormField(
             controller: controller,
+            focusNode: focusNode,
             obscureText: obscureText,
+            enabled: enabled,
+            readOnly: readOnly,
             keyboardType: keyboardType,
             textInputAction: textInputAction,
             textCapitalization: textCapitalization,
+            inputFormatters: inputFormatters,
+            maxLength: maxLength,
             onChanged: onChanged,
+            onFieldSubmitted: onFieldSubmitted,
             validator: validator,
+            autovalidateMode: autovalidateMode,
             maxLines: maxLines,
             style: const TextStyle(
               fontSize: 15,

@@ -282,7 +282,7 @@ class PollCard extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ).whenComplete(ctrl.dispose);
   }
 
   void _confirmClosePoll(BuildContext context) {

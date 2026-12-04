@@ -215,7 +215,10 @@ class _TripAnnouncementsCardState extends ConsumerState<TripAnnouncementsCard> {
           ),
         ),
       ),
-    );
+    ).whenComplete(() {
+      titleController.dispose();
+      messageController.dispose();
+    });
   }
 
   @override

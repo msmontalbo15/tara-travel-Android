@@ -288,7 +288,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(ctrl.dispose);
   }
 
   void _editName(BuildContext context, ProfileState profile) {
@@ -638,7 +638,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ],
       ),
-    );
+    ).whenComplete(ctrl.dispose);
   }
 
   void _showPhoneOtpVerificationDialog(BuildContext context, String phoneNumber) {
@@ -768,6 +768,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(otpCtrl.dispose);
   }
 }

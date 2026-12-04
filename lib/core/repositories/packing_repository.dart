@@ -221,13 +221,23 @@ class PackingRepository {
       rethrow;
     } catch (e) {
       debugPrint('[PackingRepository] updateItemSubCategory error: $e');
+      rethrow;
     }
   }
 
   /// Deletes a packing item from Supabase.
   Future<void> deleteItem(String itemId) async {
     try {
-      await _supabase.from('packing_items').delete().eq('id', itemId);
+      final deleted = await _supabase
+          .from('packing_items')
+          .delete()
+          .eq('id', itemId)
+          .select('id');
+      if (deleted.isEmpty) {
+        throw StateError(
+          'Packing item "$itemId" was not deleted (missing or blocked by RLS).',
+        );
+      }
     } on PostgrestException catch (e) {
       debugPrint('[PackingRepository] deleteItem PostgrestException: ${e.message}');
       rethrow;
@@ -240,11 +250,15 @@ class PackingRepository {
   /// Deletes all packing items under a specific category for a trip.
   Future<void> deleteCategory(String tripId, String categoryId) async {
     try {
-      await _supabase
+      final deleted = await _supabase
           .from('packing_items')
           .delete()
           .eq('trip_id', tripId)
-          .eq('category', categoryId);
+          .eq('category', categoryId)
+          .select('id');
+      debugPrint(
+        '[PackingRepository] deleteCategory($categoryId) removed ${deleted.length} rows',
+      );
     } on PostgrestException catch (e) {
       debugPrint('[PackingRepository] deleteCategory PostgrestException: ${e.message}');
       rethrow;

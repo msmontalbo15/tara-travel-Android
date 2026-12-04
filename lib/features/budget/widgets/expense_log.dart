@@ -179,7 +179,7 @@ class _ExpenseLogState extends State<ExpenseLog> {
           ),
         ],
       ),
-    );
+    ).whenComplete(noteCtrl.dispose);
   }
 
   void _confirmDelete(BuildContext context, ExpenseModel expense) {

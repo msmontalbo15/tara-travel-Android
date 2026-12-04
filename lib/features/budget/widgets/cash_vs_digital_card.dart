@@ -144,7 +144,7 @@ class CashVsDigitalCard extends ConsumerWidget {
           ),
         ],
       ),
-    );
+    ).whenComplete(ctrl.dispose);
   }
 
   @override
