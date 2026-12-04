@@ -15,6 +15,10 @@ class ProfileRepository {
   final ThreeLayerEncryptionService _encryption =
       ThreeLayerEncryptionService.instance;
 
+  /// Session-scoped guard preventing re-triggering lazy migration for the same
+  /// user profile within a single app lifecycle.
+  final Set<String> _migratedProfileIds = {};
+
   // ── AVATAR UPLOAD (SUPABASE STORAGE) ───────────────────────────────────────
 
   /// Uploads a local avatar image to Supabase Storage bucket `avatars` and
@@ -90,12 +94,19 @@ class ProfileRepository {
   // ── REMOTE STORAGE (SUPABASE WITH 3-LAYER ENCRYPTION) ──────────────────────
 
   /// Fetches a user's profile from Supabase, decrypting sensitive fields.
+  /// Legacy plaintext PII fields are lazily migrated to ciphertext on first read.
   Future<Map<String, dynamic>?> getRemoteProfile(String userId) async {
     try {
       final response =
           await _supabase.from('users').select().eq('id', userId).maybeSingle();
       if (response == null) return null;
-      return _fromRemoteJson(response);
+      final profile = await _fromRemoteJson(response);
+
+      // Lazy migration: re-encrypt the entire profile row if any PII field
+      // was detected as legacy plaintext during deserialization.
+      _scheduleLazyMigrateProfile(userId, response, profile);
+
+      return profile;
     } on PostgrestException catch (e) {
       debugPrint('[ProfileRepository] getRemoteProfile PostgrestException: ${e.message}');
       return null;
@@ -147,6 +158,7 @@ class ProfileRepository {
 
     final rawPhone = data['contactNumber'] as String? ?? '';
     final rawGcashNumber = data['gcashNumber'] as String? ?? '';
+    final rawDob = data['dateOfBirth'] as String? ?? '';
 
     // Encrypt sensitive fields with 3-Layer encryption before writing at rest
     final encryptedPhone = rawPhone.isNotEmpty
@@ -157,6 +169,9 @@ class ProfileRepository {
         : null;
     final encryptedHealth = primaryHealthNote.isNotEmpty
         ? await _encryption.encryptData(primaryHealthNote)
+        : null;
+    final encryptedDob = rawDob.trim().isNotEmpty
+        ? await _encryption.encryptData(rawDob.trim())
         : null;
 
     return {
@@ -187,9 +202,8 @@ class ProfileRepository {
         if (data['nickname'] != null &&
             (data['nickname'] as String).trim().isNotEmpty)
           'nickname:${(data['nickname'] as String).trim()}',
-        if (data['dateOfBirth'] != null &&
-            (data['dateOfBirth'] as String).trim().isNotEmpty)
-          'dob:${(data['dateOfBirth'] as String).trim()}',
+        if (encryptedDob != null || (rawDob.trim().isNotEmpty))
+          'dob:${encryptedDob ?? rawDob.trim()}',
         if (data['hasCompletedOnboarding'] == true) 'onboarding:completed',
         if (data['hideSurname'] == true) 'privacy:hide_surname',
       ],
@@ -213,6 +227,7 @@ class ProfileRepository {
     final rawPhone = row['phone'] as String? ?? '';
     final rawGcash = row['gcash_number'] as String? ?? '';
     final rawHealth = row['health_notes'] as String? ?? '';
+    final rawDobTag = extractTag('dob:');
 
     // Decrypt sensitive fields with 3-Layer decryption upon fetch
     final decryptedPhone = rawPhone.isNotEmpty
@@ -224,6 +239,9 @@ class ProfileRepository {
     final decryptedHealth = rawHealth.isNotEmpty
         ? await _encryption.decryptData(rawHealth)
         : '';
+    final decryptedDob = (rawDobTag != null && rawDobTag.isNotEmpty)
+        ? await _encryption.decryptData(rawDobTag)
+        : null;
 
     final allergies =
         (row['allergies'] as List<dynamic>? ?? const []).map((e) => '$e').toList();
@@ -243,7 +261,7 @@ class ProfileRepository {
       'homeCountry': extractTag('country:') ?? 'Philippines',
       'preferredCurrency': extractTag('currency:') ?? 'PHP',
       'nickname': extractTag('nickname:'),
-      'dateOfBirth': extractTag('dob:'),
+      'dateOfBirth': decryptedDob ?? rawDobTag,
       'bloodType': row['blood_type'] as String?,
       'profilePhotoUrl': row['avatar_url'],
       'contactNumber': decryptedPhone,
@@ -267,6 +285,54 @@ class ProfileRepository {
   String _firstNameFromDisplayName(String? displayName) {
     if (displayName == null || displayName.trim().isEmpty) return '';
     return displayName.trim().split(' ').first;
+  }
+
+  // ── LAZY IN-PLACE MIGRATION ─────────────────────────────────────────────────
+
+  /// Checks whether any PII field in the raw Supabase [row] is legacy plaintext.
+  /// If so, fires a background re-save that will re-encrypt all sensitive fields
+  /// through `_toRemoteJson` → `saveRemoteProfile`. Guarded to run at most once
+  /// per user per app session.
+  void _scheduleLazyMigrateProfile(
+      String userId,
+      Map<String, dynamic> row,
+      Map<String, dynamic> decryptedProfile) {
+    if (!_migratedProfileIds.add(userId)) return;
+
+    // Check the four PII columns for legacy plaintext
+    final rawPhone = row['phone'] as String? ?? '';
+    final rawGcash = row['gcash_number'] as String? ?? '';
+    final rawHealth = row['health_notes'] as String? ?? '';
+    final dietary = (row['dietary'] as List<dynamic>? ?? const [])
+        .map((e) => '$e')
+        .toList();
+    final rawDobTag = dietary
+        .where((e) => e.startsWith('dob:'))
+        .map((e) => e.substring(4))
+        .firstOrNull ?? '';
+
+    final phonePlain = rawPhone.isNotEmpty &&
+        ThreeLayerEncryptionResult.deserialize(rawPhone) == null;
+    final gcashPlain = rawGcash.isNotEmpty &&
+        ThreeLayerEncryptionResult.deserialize(rawGcash) == null;
+    final healthPlain = rawHealth.isNotEmpty &&
+        ThreeLayerEncryptionResult.deserialize(rawHealth) == null;
+    final dobPlain = rawDobTag.isNotEmpty &&
+        ThreeLayerEncryptionResult.deserialize(rawDobTag) == null;
+
+    if (!phonePlain && !gcashPlain && !healthPlain && !dobPlain) return;
+
+    Future.microtask(() async {
+      try {
+        await saveRemoteProfile(userId, decryptedProfile);
+        debugPrint(
+            '[ProfileRepository] Lazy-migrated PII fields for user $userId '
+            '(phone=$phonePlain, gcash=$gcashPlain, health=$healthPlain, dob=$dobPlain).');
+      } catch (e) {
+        debugPrint(
+            '[ProfileRepository] Lazy migration failed for user $userId: $e');
+      }
+    });
   }
 
   // ── FCM DEVICE TOKEN MANAGEMENT ──────────────────────────────────────────

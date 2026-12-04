@@ -1,9 +1,19 @@
-﻿# Tara Travel - Version Changelog
+# Tara Travel - Version Changelog
 
 > Auto-generated from IMPLEMENTATION_MEMORY.md + git log
 > Last updated: **2026-11-14 17:05 PHT**
 
 ---
+
+## 2026-11-21
+
+- **IMP-161** (Data Migration & Security / Lazy In-Place Plaintext-to-Ciphertext Migration): Deployed automatic, non-blocking background migration across `ChatRepository`, `ItineraryRepository`, `ExpenseRepository`, `PersonalAllowanceRepository`, and `ProfileRepository` that detects legacy plaintext fields on read, serves them immediately with zero UI latency, and silently re-encrypts the PostgreSQL rows into 3-Layer ciphertext.
+- **IMP-160** (Data Confidentiality & Encryption / Priority Tier Vectors Enforcement): Expanded client-side 3-Layer encryption to flight/hotel booking reference codes (`itinerary_stops.booking_ref`), solo budget descriptions (`personal_expenses`), receipt photo storage URLs and rejection notes (`expenses`), and date of birth KYC tags (`users.dietary['dob:*']`); added automatic query credential scrubbing to `AuditLogger`.
+- **IMP-159** (Database Security & DevOps / Dual-Layer Database Encryption): Enforced dual-layer database encryption: AWS KMS AES-256 cluster storage encryption for 100% of tables and PITR snapshots at rest, zero-plaintext GPG AES-256 encrypted backup export pipelines in DevOps, and client-side 3-Layer encryption for user PII and squad chat messages (`trip_messages.content`).
+
+## 2026-11-14
+
+- **IMP-158** (Create Trip Flow & Database / Destination Details Schema Sync): Authored migration 030, added missing `destination_details jsonb` column to `public.trips`, safely repaired `public.member_locations` view drop, normalized trip model date formatting for strict Postgres date parsing, and added automatic friend traveler insertion.
 
 ## 2026-10-15
 

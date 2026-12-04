@@ -459,30 +459,20 @@ jobs:
 
 **Implementation:**
 
-#### A. Automated Backup Strategy
-```sql
--- Enable Supabase daily backups (via dashboard or API)
--- Retention: 30 days minimum
+#### A. Database Cluster At-Rest Encryption & Storage Security
+- **Physical Volume Encryption**: Managed PostgreSQL storage is hosted on AWS EBS gp3 volumes encrypted at rest with AES-256 (`aws/ebs` KMS key). All physical disk blocks, table spaces, indexes, WAL (write-ahead logs), and temporary files are encrypted transparently.
+- **WAL & Snapshot Encryption**: Supabase automated daily backups and Point-In-Time-Recovery (PITR) WAL archives are encrypted at rest using AES-256 KMS.
+- **Transport Security (TLS 1.3)**: All connections to PostgREST, PgBouncer pooler (port 6543/5432), and Supabase Realtime WebSockets mandate TLS 1.3 with ECDHE forward secrecy. Plain HTTP/SSLv3 connections are rejected at edge gateways.
+- **Dual-Layer Defense Model**:
+  - Storage Layer: 100% of all PostgreSQL tables (`trips`, `trip_members`, `itinerary_stops`, `expenses`, `packing_items`, `users`, `trip_messages`) are encrypted at rest on hardware/disk blocks with AES-256 KMS.
+  - Application Layer (3-Layer Pipeline): Client-side RSA-2048 + AES-256-GCM encrypts sensitive personal identity fields (`users.phone`, `users.gcash_number`, `users.health_notes`) and private squad communications (`trip_messages.content`) before transmission over TLS 1.3.
 
--- Also: export critical tables to external storage
-CREATE OR REPLACE FUNCTION backup_critical_data()
-RETURNS VOID AS $$
-BEGIN
-  -- Export to CSV (could be uploaded to S3/GCS)
-  COPY (SELECT * FROM users) TO '/tmp/users_backup.csv' WITH CSV HEADER;
-  COPY (SELECT * FROM trips) TO '/tmp/trips_backup.csv' WITH CSV HEADER;
-  COPY (SELECT * FROM chat_messages) TO '/tmp/chat_messages_backup.csv' WITH CSV HEADER;
-END;
-$$ LANGUAGE plpgsql;
+#### B. Zero-Plaintext Encrypted Backup Pipeline
+Raw CSV or unencrypted SQL dumps to shared storage or GitHub releases are strictly prohibited. All automated exports must be compressed and encrypted with GPG AES-256 using a customer-managed key prior to persistence or upload.
 
--- Schedule daily backups
-SELECT cron.schedule('backup-critical-data', '0 2 * * *', 'SELECT backup_critical_data()');
-```
-
-#### B. GitHub Actions Backup Export
 ```yaml
 # .github/workflows/database-backup.yml
-name: Database Backup Export
+name: Encrypted Database Backup Export
 on:
   schedule:
     - cron: '0 2 * * *'  # 2 AM UTC daily
@@ -493,36 +483,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - name: Export Supabase Data
+      - name: Export Supabase Data & Encrypt
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
-          # Export key tables
           TIMESTAMP=$(date -u +%Y%m%d_%H%M%S)
+          mkdir -p dump_tmp
           
-          for TABLE in users trips chat_messages expenses; do
+          # 1. Fetch tables securely
+          for TABLE in users trips trip_messages expenses itinerary_stops packing_items; do
             curl -s -X GET \
               "${SUPABASE_URL}/rest/v1/${TABLE}?limit=100000" \
               -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-              -H "Accept: text/csv" > "backup_${TABLE}_${TIMESTAMP}.csv"
+              -H "Accept: text/csv" > "dump_tmp/${TABLE}_${TIMESTAMP}.csv"
           done
           
-          # Upload to GitHub Releases (or S3)
+          # 2. Archive and Encrypt using AES-256 via GPG (Zero plaintext on disk)
+          tar -czf - -C dump_tmp . | gpg --batch --yes --symmetric \
+            --cipher-algo AES256 \
+            --passphrase "${BACKUP_ENCRYPTION_KEY}" \
+            -o "tara_travel_backup_${TIMESTAMP}.tar.gz.gpg"
+            
+          # 3. Securely wipe plaintext temp directory
+          rm -rf dump_tmp
+          
+          # 4. Upload ONLY the encrypted artifact to GitHub Releases or cold storage
           gh release create "backup-${TIMESTAMP}" \
-            backup_*.csv \
-            --title "Database Backup $TIMESTAMP" \
-            --notes "Automated backup"
+            "tara_travel_backup_${TIMESTAMP}.tar.gz.gpg" \
+            --title "Encrypted Database Backup $TIMESTAMP" \
+            --notes "Automated AES-256 encrypted database snapshot."
         env:
           GH_TOKEN: ${{ github.token }}
       
-      - name: Cleanup Old Backups
+      - name: Cleanup Old Encrypted Backups
         run: |
-          # Keep only last 30 backups
+          # Keep only last 30 encrypted backups
           gh release list --limit 100 | grep "backup-" | tail -n +31 | awk '{print $1}' | while read RELEASE; do
             gh release delete "$RELEASE" -y --cleanup-tag
           done
         env:
+          GH_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
 ```
 

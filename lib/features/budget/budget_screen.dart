@@ -545,6 +545,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
             expense.id,
             status,
             note: note,
+            tripId: trip.id,
           );
       ref.invalidate(selectedTripProvider);
       ref.invalidate(allTripsProvider);

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/trip_poll_model.dart';
+import '../security/three_layer_encryption_service.dart';
 
 // ── Model ──────────────────────────────────────────────────────────────────────
 
@@ -143,8 +144,9 @@ class ChatMessage {
 
   factory ChatMessage.fromRow(
     Map<String, dynamic> row,
-    String currentUserId,
-  ) {
+    String currentUserId, {
+    String? decryptedText,
+  }) {
     final name = (row['sender_name'] as String?)?.trim() ?? 'Unknown';
 
     Map<String, dynamic>? meta;
@@ -167,7 +169,7 @@ class ChatMessage {
       tripId: row['trip_id'] as String,
       userId: row['user_id'] as String,
       senderName: name,
-      text: row['content'] as String? ?? '',
+      text: decryptedText ?? (row['content'] as String? ?? ''),
       createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
       isMe: (row['user_id'] as String) == currentUserId,
       isPinned: row['is_pinned'] as bool? ?? false,
@@ -200,6 +202,12 @@ class ChatMessage {
 /// and `public.trip_poll_votes`. RLS policies enforce per-trip member access.
 class ChatRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
+  final ThreeLayerEncryptionService _encryption =
+      ThreeLayerEncryptionService.instance;
+
+  /// Session-scoped guard preventing duplicate lazy migration writes for the
+  /// same message within a single app lifecycle.
+  final Set<String> _migratedMessageIds = {};
 
   String? get _uid => _supabase.auth.currentUser?.id;
   bool get _isAuthenticated => _uid != null;
@@ -209,6 +217,7 @@ class ChatRepository {
   // ════════════════════════════════════════════════════════════════
 
   /// Fetches the last [limit] messages for [tripId] from Supabase, oldest first.
+  /// Automatically decrypts trip-scoped 3-layer encrypted messages.
   Future<List<ChatMessage>> getMessages(String tripId,
       {int limit = 100}) async {
     if (!_isAuthenticated) return [];
@@ -221,9 +230,19 @@ class ChatRepository {
           .order('created_at', ascending: true)
           .limit(limit);
 
-      return (rows as List<dynamic>)
-          .map((r) => ChatMessage.fromRow(r as Map<String, dynamic>, _uid!))
-          .toList();
+      final rawList = rows as List<dynamic>;
+      final messages = await Future.wait(
+        rawList.map((r) async {
+          final row = r as Map<String, dynamic>;
+          final rawContent = row['content'] as String? ?? '';
+          final decrypted =
+              await _encryption.decryptTripData(tripId, rawContent);
+          _scheduleLazyMigrateMessage(
+              tripId, row['id'] as String, rawContent);
+          return ChatMessage.fromRow(row, _uid!, decryptedText: decrypted);
+        }),
+      );
+      return messages;
     } on PostgrestException catch (e) {
       debugPrint('[ChatRepository] getMessages PostgrestException: ${e.message}');
       rethrow;
@@ -237,7 +256,8 @@ class ChatRepository {
   // MESSAGES — STREAM
   // ════════════════════════════════════════════════════════════════
 
-  /// Real-time stream — emits the full sorted message list on every Supabase change.
+  /// Real-time stream — emits the full sorted message list on every Supabase change,
+  /// decrypting payload content via 3-Layer encryption.
   Stream<List<ChatMessage>> messagesStream(String tripId) {
     if (!_isAuthenticated) return const Stream.empty();
 
@@ -246,10 +266,49 @@ class ChatRepository {
         .stream(primaryKey: ['id'])
         .eq('trip_id', tripId)
         .order('created_at', ascending: true)
-        .map((rows) => rows
-            .cast<Map<String, dynamic>>()
-            .map((r) => ChatMessage.fromRow(r, _uid ?? ''))
-            .toList());
+        .asyncMap((rows) async {
+          return Future.wait(
+            rows.map((r) async {
+              final rawContent = r['content'] as String? ?? '';
+              final decrypted =
+                  await _encryption.decryptTripData(tripId, rawContent);
+              _scheduleLazyMigrateMessage(
+                  tripId, r['id'] as String, rawContent);
+              return ChatMessage.fromRow(r, _uid ?? '',
+                  decryptedText: decrypted);
+            }),
+          );
+        });
+  }
+
+  // ════════════════════════════════════════════════════════════════
+  // LAZY IN-PLACE MIGRATION
+  // ════════════════════════════════════════════════════════════════
+
+  /// Schedules a background encrypt-and-update if [rawContent] is legacy
+  /// plaintext (not a 3L envelope). No-ops for already encrypted content
+  /// or previously migrated message IDs within this session.
+  void _scheduleLazyMigrateMessage(
+      String tripId, String messageId, String rawContent) {
+    if (rawContent.trim().isEmpty) return;
+    if (ThreeLayerEncryptionResult.deserialize(rawContent) != null) return;
+    if (!_migratedMessageIds.add(messageId)) return;
+
+    Future.microtask(() async {
+      try {
+        final encrypted =
+            await _encryption.encryptTripData(tripId, rawContent);
+        await _supabase
+            .from('trip_messages')
+            .update({'content': encrypted})
+            .eq('id', messageId);
+        debugPrint(
+            '[ChatRepository] Lazy-migrated message $messageId to 3L cipher.');
+      } catch (e) {
+        debugPrint(
+            '[ChatRepository] Lazy migration failed for message $messageId: $e');
+      }
+    });
   }
 
   // ════════════════════════════════════════════════════════════════
@@ -257,6 +316,7 @@ class ChatRepository {
   // ════════════════════════════════════════════════════════════════
 
   /// Sends a message by inserting directly into `trip_messages` in Supabase.
+  /// Encrypts message content via 3-Layer trip encryption before writing to DB.
   /// Returns the confirmed ChatMessage on success, null if not authenticated.
   Future<ChatMessage?> sendMessage({
     required String tripId,
@@ -271,11 +331,13 @@ class ChatRepository {
     final uid = _uid!;
 
     try {
+      final encryptedContent =
+          await _encryption.encryptTripData(tripId, text.trim());
       final insertData = <String, dynamic>{
         'trip_id': tripId,
         'user_id': uid,
         'sender_name': senderName,
-        'content': text.trim(),
+        'content': encryptedContent,
         'message_type': messageType.dbValue,
         'poll_id': pollId,
         'is_pinned': isPinned || messageType == ChatMessageType.announcement,
@@ -290,7 +352,7 @@ class ChatRepository {
           .select()
           .single();
 
-      return ChatMessage.fromRow(row, uid);
+      return ChatMessage.fromRow(row, uid, decryptedText: text.trim());
     } on PostgrestException catch (e) {
       debugPrint('[ChatRepository] sendMessage PostgrestException: ${e.message}');
       rethrow;

@@ -1,11 +1,19 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/personal_allowance_model.dart';
+import '../security/three_layer_encryption_service.dart';
 
 /// Supabase repository for managing private personal allowances and personal expenses.
 /// Enforces RLS isolation where auth.uid() == user_id.
+/// Description/notes are encrypted with client 3-Layer encryption for zero-knowledge privacy.
 class PersonalAllowanceRepository {
   final SupabaseClient _supabase;
+  final ThreeLayerEncryptionService _encryption =
+      ThreeLayerEncryptionService.instance;
+
+  /// Session-scoped guard preventing duplicate lazy migration writes for the
+  /// same personal expense within a single app lifecycle.
+  final Set<String> _migratedPersonalExpenseIds = {};
 
   PersonalAllowanceRepository({SupabaseClient? client})
       : _supabase = client ?? Supabase.instance.client;
@@ -32,9 +40,23 @@ class PersonalAllowanceRepository {
           .eq('user_id', userId)
           .order('date', ascending: false);
 
-      final expenses = (expensesResponse as List)
-          .map((e) => PersonalExpenseItem.fromMap((e as Map).cast<String, dynamic>()))
-          .toList();
+      final rawExpenses = expensesResponse as List;
+      final expenses = await Future.wait(rawExpenses.map((e) async {
+        final map = (e as Map).cast<String, dynamic>();
+        final rawDesc = map['description']?.toString() ?? '';
+        final decryptedDesc = rawDesc.isNotEmpty
+            ? await _encryption.decryptData(rawDesc)
+            : '';
+
+        // Lazy migration: encrypt legacy plaintext descriptions in background
+        _scheduleLazyMigrateDescription(
+            map['id']?.toString() ?? '', rawDesc);
+
+        return PersonalExpenseItem.fromMap({
+          ...map,
+          'description': decryptedDesc.isNotEmpty ? decryptedDesc : rawDesc,
+        });
+      }));
 
       if (allowanceResponse == null) {
         return null;
@@ -76,14 +98,18 @@ class PersonalAllowanceRepository {
     }
   }
 
-  /// Adds a new private personal expense.
+  /// Adds a new private personal expense, encrypting description with 3-Layer encryption.
   Future<void> addPersonalExpense(PersonalExpenseItem expense) async {
     try {
+      final encryptedDesc = expense.description.trim().isNotEmpty
+          ? await _encryption.encryptData(expense.description.trim())
+          : '';
+
       await _supabase.from('personal_expenses').insert({
         'id': expense.id,
         'trip_id': expense.tripId,
         'user_id': expense.userId,
-        'description': expense.description,
+        'description': encryptedDesc.isNotEmpty ? encryptedDesc : expense.description,
         'amount': expense.amount,
         'category': expense.category.name,
         'payment_mode': expense.paymentMode.name,
@@ -113,5 +139,32 @@ class PersonalAllowanceRepository {
       debugPrint('[PersonalAllowanceRepository] deletePersonalExpense error: $e');
       rethrow;
     }
+  }
+
+  // ── LAZY IN-PLACE MIGRATION ─────────────────────────────────────────────────
+
+  /// Schedules a background encrypt-and-update if [rawDescription] is legacy
+  /// plaintext. Uses personal encryption (device Keystore keys).
+  void _scheduleLazyMigrateDescription(
+      String expenseId, String rawDescription) {
+    if (rawDescription.trim().isEmpty) return;
+    if (ThreeLayerEncryptionResult.deserialize(rawDescription) != null) return;
+    if (!_migratedPersonalExpenseIds.add(expenseId)) return;
+
+    Future.microtask(() async {
+      try {
+        final encrypted =
+            await _encryption.encryptData(rawDescription);
+        await _supabase
+            .from('personal_expenses')
+            .update({'description': encrypted})
+            .eq('id', expenseId);
+        debugPrint(
+            '[PersonalAllowanceRepository] Lazy-migrated description for expense $expenseId.');
+      } catch (e) {
+        debugPrint(
+            '[PersonalAllowanceRepository] Lazy migration failed for expense $expenseId: $e');
+      }
+    });
   }
 }

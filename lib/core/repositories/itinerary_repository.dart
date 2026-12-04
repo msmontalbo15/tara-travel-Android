@@ -2,12 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/itinerary_model.dart';
+import '../security/three_layer_encryption_service.dart';
 
 /// Pure Supabase data source for itinerary stops.
 /// All read/write operations go directly to Supabase.
+/// Sensitive booking reference codes are encrypted using 3-Layer trip encryption.
+/// Legacy plaintext rows are lazily migrated to ciphertext on read.
 /// RLS policies enforce row-level access per trip member.
 class ItineraryRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
+  final ThreeLayerEncryptionService _encryption =
+      ThreeLayerEncryptionService.instance;
+
+  /// Session-scoped guard preventing duplicate lazy migration writes for the
+  /// same itinerary stop within a single app lifecycle.
+  final Set<String> _migratedStopIds = {};
 
   // ────────────────────────────────────────────────────────────────
   // READ
@@ -23,10 +32,11 @@ class ItineraryRepository {
           .order('day_number', ascending: true)
           .order('sort_order', ascending: true);
 
-      return (response as List).map((json) {
+      final rawList = response as List;
+      return Future.wait(rawList.map((json) async {
         final map = (json as Map).cast<String, dynamic>();
-        return _stopFromSupabaseRow(map);
-      }).toList();
+        return _stopFromSupabaseRow(map, tripId);
+      }));
     } on PostgrestException catch (e) {
       debugPrint('[ItineraryRepository] getStops PostgrestException: ${e.message}');
       rethrow;
@@ -117,15 +127,25 @@ class ItineraryRepository {
   // ────────────────────────────────────────────────────────────────
 
   /// Upserts a full day of itinerary stops to Supabase.
+  /// Encrypts booking reference codes with 3-Layer trip vault before writing to DB.
   Future<void> saveItineraryDay(String tripId, ItineraryDay day) async {
     try {
-      final rows = day.stops.asMap().entries.map((entry) {
+      final rows = await Future.wait(day.stops.asMap().entries.map((entry) async {
         final i = entry.key;
         final stop = entry.value;
         final stopId = _ensureUuid(stop.id);
         final assignedUserId = (stop.assignedMemberId != null && _isValidUuid(stop.assignedMemberId!))
             ? stop.assignedMemberId
             : null;
+
+        // Encrypt booking reference / confirmation number using trip key
+        String? encryptedBookingRef;
+        if (stop.confirmationNumber != null && stop.confirmationNumber!.trim().isNotEmpty) {
+          encryptedBookingRef = await _encryption.encryptTripData(
+            tripId,
+            stop.confirmationNumber!.trim(),
+          );
+        }
 
         // DB type check constraint: ('hotel', 'activity', 'food', 'transport', 'custom')
         final dbType = const {'hotel', 'activity', 'food', 'transport', 'custom'}
@@ -148,12 +168,12 @@ class ItineraryRepository {
           'lng': stop.lng,
           'address': stop.location,
           'assigned_user_id': assignedUserId,
-          'booking_ref': stop.confirmationNumber,
+          'booking_ref': encryptedBookingRef ?? stop.confirmationNumber,
           'visited_at': stop.visitedAt?.toUtc().toIso8601String(),
           'checked_in_data': _encodeCheckedInData(stop.checkedInMembers),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         };
-      }).toList();
+      }));
 
       if (rows.isNotEmpty) {
         await _supabase.from('itinerary_stops').upsert(rows);
@@ -215,7 +235,19 @@ class ItineraryRepository {
   // HELPERS
   // ────────────────────────────────────────────────────────────────
 
-  ItineraryStop _stopFromSupabaseRow(Map<String, dynamic> json) {
+  Future<ItineraryStop> _stopFromSupabaseRow(
+    Map<String, dynamic> json,
+    String tripId,
+  ) async {
+    final rawBookingRef = json['booking_ref']?.toString();
+    final decryptedBookingRef = (rawBookingRef != null && rawBookingRef.isNotEmpty)
+        ? await _encryption.decryptTripData(tripId, rawBookingRef)
+        : null;
+
+    // Lazy migration: encrypt legacy plaintext booking refs in background
+    _scheduleLazyMigrateBookingRef(
+        '${json['id']}', tripId, rawBookingRef);
+
     return ItineraryStop(
       id: '${json['id']}',
       title: json['title']?.toString() ?? '',
@@ -234,7 +266,7 @@ class ItineraryRepository {
       startTime: _decodeTime(json['time_start']?.toString()),
       endTime: _decodeTime(json['time_end']?.toString()),
       assignedMemberId: json['assigned_user_id']?.toString(),
-      confirmationNumber: json['booking_ref']?.toString(),
+      confirmationNumber: decryptedBookingRef ?? rawBookingRef,
       visitedAt: json['visited_at'] != null
           ? DateTime.tryParse(json['visited_at'].toString())
           : null,
@@ -246,6 +278,34 @@ class ItineraryRepository {
   /// Input: {userId: DateTime} → Output: {userId: "ISO8601"}
   Map<String, String> _encodeCheckedInData(Map<String, DateTime> data) {
     return data.map((k, v) => MapEntry(k, v.toUtc().toIso8601String()));
+  }
+
+  // ── LAZY IN-PLACE MIGRATION ─────────────────────────────────────────────────
+
+  /// Schedules a background encrypt-and-update if [rawBookingRef] is legacy
+  /// plaintext (not a 3L envelope). No-ops for null/empty values, already
+  /// encrypted content, or previously migrated stop IDs within this session.
+  void _scheduleLazyMigrateBookingRef(
+      String stopId, String tripId, String? rawBookingRef) {
+    if (rawBookingRef == null || rawBookingRef.trim().isEmpty) return;
+    if (ThreeLayerEncryptionResult.deserialize(rawBookingRef) != null) return;
+    if (!_migratedStopIds.add(stopId)) return;
+
+    Future.microtask(() async {
+      try {
+        final encrypted =
+            await _encryption.encryptTripData(tripId, rawBookingRef);
+        await _supabase
+            .from('itinerary_stops')
+            .update({'booking_ref': encrypted})
+            .eq('id', stopId);
+        debugPrint(
+            '[ItineraryRepository] Lazy-migrated booking_ref for stop $stopId.');
+      } catch (e) {
+        debugPrint(
+            '[ItineraryRepository] Lazy migration failed for stop $stopId: $e');
+      }
+    });
   }
 
   /// Decodes JSONB checked_in_data from Supabase.

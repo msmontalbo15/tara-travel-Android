@@ -82,6 +82,7 @@ class AuditLogger {
   }
 
   /// Convenience method for gateway interceptor calls.
+  /// Automatically scrubs/sanitizes query parameters to prevent token/credential leakage in audit logs.
   void logRequest({
     required String method,
     required String path,
@@ -90,15 +91,48 @@ class AuditLogger {
     String? userId,
     bool offline = false,
   }) {
+    final sanitizedPath = _sanitizePath(path);
     log(AuditEvent(
       ts: DateTime.now().toUtc().toIso8601String(),
       method: method,
-      path: path,
+      path: sanitizedPath,
       statusCode: statusCode,
       latencyMs: latencyMs,
       userId: userId,
       offline: offline,
     ));
+  }
+
+  /// Masks sensitive query params (token, key, secret, code, password, phone, auth)
+  static String _sanitizePath(String rawPath) {
+    if (!rawPath.contains('?')) return rawPath;
+    final parts = rawPath.split('?');
+    final uri = Uri.tryParse(rawPath);
+    if (uri == null) return parts.first;
+
+    const sensitiveKeys = {
+      'apikey',
+      'key',
+      'token',
+      'access_token',
+      'refresh_token',
+      'secret',
+      'password',
+      'code',
+      'phone',
+      'auth',
+      'pin',
+    };
+
+    final sanitizedParams = uri.queryParameters.map((k, v) {
+      if (sensitiveKeys.contains(k.toLowerCase())) {
+        return MapEntry(k, '***REDACTED***');
+      }
+      return MapEntry(k, v);
+    });
+
+    final newQuery = Uri(queryParameters: sanitizedParams).query;
+    return '${parts.first}?$newQuery';
   }
 
   // ── Flush ──────────────────────────────────────────────────────────────────

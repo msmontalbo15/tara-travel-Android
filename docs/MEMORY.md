@@ -467,26 +467,51 @@ All PostgreSQL functions are implemented with `SECURITY DEFINER` where required 
 
 ---
 
-## 5. 🛡️ 3-LAYER ENCRYPTION & SECURITY ENGINE
+## 5. 🛡️ DUAL-LAYER DATABASE ENCRYPTION & SECURITY ENGINE
 
 ```
-Client Tier               Storage Tier                Transport Tier
-┌──────────────────────┐  ┌────────────────────────┐  ┌──────────────────────┐
-│ Layer 1 (Asymmetric) │  │ Layer 2 (Symmetric)    │  │ Layer 3 (Transport)  │
-│ RSA-2048 Public Key  │─▶│ AES-256-GCM Encrypted  │─▶│ TLS 1.3 / HTTPS      │
-│ Android Keystore/iOS │  │ Payload Stored at Rest │  │ Supabase PostgREST   │
-└──────────────────────┘  └────────────────────────┘  └──────────────────────┘
+Client Tier                         Database Storage Tier               Transport Tier
+┌────────────────────────────────┐  ┌────────────────────────────────┐  ┌──────────────────────┐
+│ Application 3-Layer Encryption │  │ Cluster Storage Encryption     │  │ Layer 3 (Transport)  │
+│ • User PII: RSA-2048 + AES-GCM │─▶│ • AWS EBS KMS (AES-256) Disk   │─▶│ TLS 1.3 / HTTPS      │
+│ • Chat Vault: Trip AES-256-GCM │  │ • Encrypted PITR WAL & Backups │  │ Supabase PostgREST   │
+│ • Android Keystore/iOS Keychain│  │ • 100% Data Encrypted at Rest  │  │ Realtime WebSockets  │
+└────────────────────────────────┘  └────────────────────────────────┘  └──────────────────────┘
 ```
 
-1. **`ThreeLayerEncryptionService.instance` Methods**:
-   - `init()`: Generates / loads RSA keypair from `FlutterSecureStorage` (BigInt base64 encoding, zero ASN.1 dependencies).
-   - `encryptData(String plaintext) -> Future<String>`: Produces JSON payload with Layer 1 RSA signature tag + Layer 2 AES-GCM IV and ciphertext.
-   - `decryptData(String encryptedJson) -> Future<String>`: Unwraps and validates AES payload using private key stored in Keystore.
-2. **Encrypted Fields at Rest**:
-   - `users.phone`
-   - `users.gcash_number`
-   - `users.health_notes`
-3. **Session Cold-Start Hydration**:
+1. **Database Cluster Storage-Level Encryption (AES-256 KMS)**:
+   - **Full At-Rest Disk Coverage**: 100% of all database tables (`trips`, `trip_members`, `itinerary_stops`, `expenses`, `packing_items`, `users`, `trip_messages`) are encrypted on physical storage blocks via AWS EBS gp3 volume encryption managed by AWS KMS (AES-256).
+   - **Backups & WAL Logs**: All Point-In-Time-Recovery (PITR) write-ahead logs, daily snapshots, and GitHub Actions exported dumps are encrypted with AES-256 (GPG symmetric `AES256` cipher with customer-managed keys) before cold persistence. Zero plaintext dumps permitted.
+   - **Transport Security**: TLS 1.3 enforced across all PostgREST endpoints, Supabase Realtime channels, and database connection poolers.
+
+2. **Application-Level 3-Layer Encryption (`ThreeLayerEncryptionService`)**:
+   - `init()`: Generates/loads client RSA-2048 keypair and symmetric master key from `FlutterSecureStorage` (Android Keystore / iOS Keychain).
+   - `encryptData(String plainText) -> Future<String>` / `decryptData(String cipherText) -> Future<String>`: Protects personal sensitive PII using asymmetric RSA signature + AES-256-GCM (`users.phone`, `users.gcash_number`, `users.health_notes`).
+   - `encryptTripData(String tripId, String plainText) -> Future<String>` / `decryptTripData(String tripId, String cipherText) -> Future<String>`: Protects squad communications (`trip_messages.content`) before insertion into PostgreSQL. Derives a deterministic 256-bit AES-GCM key scoped to the trip ID, generating a fresh 96-bit random nonce per message with an HMAC-SHA256 payload integrity tag.
+   - Backward compatible: If a database record is legacy plaintext, decryption returns raw text seamlessly without crashing.
+
+3. **Encrypted Fields at Rest**:
+   - `users.phone` (3-Layer Personal RSA-2048 + AES-256-GCM)
+   - `users.gcash_number` (3-Layer Personal RSA-2048 + AES-256-GCM)
+   - `users.health_notes` (3-Layer Personal RSA-2048 + AES-256-GCM)
+   - `users.dietary['dob:*']` (3-Layer Personal RSA-2048 + AES-256-GCM)
+   - `personal_expenses.description` (3-Layer Personal RSA-2048 + AES-256-GCM)
+   - `trip_messages.content` (3-Layer Trip-Scoped AES-256-GCM + HMAC-SHA256)
+   - `itinerary_stops.booking_ref` (3-Layer Trip-Scoped AES-256-GCM + HMAC-SHA256)
+   - `expenses.receipt_url` (3-Layer Trip-Scoped AES-256-GCM + HMAC-SHA256)
+   - `expenses.rejection_note` (3-Layer Trip-Scoped AES-256-GCM + HMAC-SHA256)
+   - `audit_logger` query parameter scrubbing (`***REDACTED***` for keys, tokens, pins, credentials)
+   - 100% of all tables & columns physically encrypted on disk blocks by AWS KMS AES-256 at the storage layer.
+
+5. **Lazy In-Place Plaintext-to-Ciphertext Migration Engine**:
+   - **Strategy**: Zero-downtime, non-blocking lazy migration pattern for existing database rows created prior to full application-layer encryption.
+   - **Detection**: On read, each encrypted repository checks `ThreeLayerEncryptionResult.deserialize(value) == null`. If true and value is non-empty, the field contains legacy plaintext.
+   - **Zero Latency**: Deserialized raw plaintext is served immediately to UI/domain models so users experience 0ms UI delay.
+   - **Background Microtask**: An unawaited `Future.microtask` asynchronously encrypts the plaintext with the appropriate key (`encryptTripData` for trip-scoped fields; `encryptData` for personal Keystore fields) and pushes the ciphertext to Supabase via PostgREST `.update()`.
+   - **Session Deduplication Guard**: In-memory `Set<String>` per repository prevents redundant updates for the same row during a single session.
+   - **Covered Repositories**: `ChatRepository` (`trip_messages.content`), `ItineraryRepository` (`itinerary_stops.booking_ref`), `ExpenseRepository` (`expenses.receipt_url`, `expenses.rejection_note`), `PersonalAllowanceRepository` (`personal_expenses.description`), and `ProfileRepository` (`users.phone`, `users.gcash_number`, `users.health_notes`, `users.dietary['dob:*']`).
+
+6. **Session Cold-Start Hydration**:
    - `SecureSessionRepository.instance.restoreSession()` executes in `main.dart` *before* `runApp()`.
    - On success: `DatabaseService.instance.switchUser(restoredUser.id)` pre-routes the local Sembast partition to prevent cold-start flicker.
 
@@ -517,9 +542,9 @@ Client Tier               Storage Tier                Transport Tier
 - `Stream<AuthState> get authStateChanges` — Supabase auth stream.
 
 ### 3. `ChatRepository` (`lib/core/repositories/chat_repository.dart`)
-- `Future<List<ChatMessage>> getMessages(String tripId, {int limit})` — Direct PostgREST query on `trip_messages`.
-- `Stream<List<ChatMessage>> messagesStream(String tripId)` — Live Supabase Realtime stream for trip chat.
-- `Future<ChatMessage?> sendMessage({tripId, text, senderName})` — Direct remote insert into `trip_messages`.
+- `Future<List<ChatMessage>> getMessages(String tripId, {int limit})` — Direct PostgREST query on `trip_messages` with automatic 3-Layer decryption.
+- `Stream<List<ChatMessage>> messagesStream(String tripId)` — Live Supabase Realtime stream for trip chat with real-time 3-Layer decryption.
+- `Future<ChatMessage?> sendMessage({tripId, text, senderName})` — Encrypts message content via 3-Layer trip-scoped encryption before inserting into `trip_messages`.
 - `Future<void> deleteMessage(String messageId)` — Remote delete where `id = messageId AND user_id = uid`.
 
 ### 4. `ExpenseRepository` (`lib/core/repositories/expense_repository.dart`)

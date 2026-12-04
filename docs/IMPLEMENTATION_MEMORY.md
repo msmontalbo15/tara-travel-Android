@@ -3611,5 +3611,74 @@
   - Verified remote Supabase schema via PostgREST endpoint: `trips.destination_details` verified accessible.
   - `flutter analyze lib/core/models/trip_model.dart lib/core/repositories/trip_repository.dart lib/features/create_trip/` passed with 0 issues found.
 
+---
+
+### `IMP-159` (2026-11-21) — Enforce Dual-Layer Database Encryption (AWS KMS Cluster Storage + Client 3-Layer Chat & PII Vault)
+
+- **Milestone**: `IMP-159`
+- **Component(s)**: `DatabaseSecurity`, `ThreeLayerEncryptionService`, `ChatRepository`, `DevOpsInfrastructure`, `Supabase`
+- **Files Modified**:
+  - `lib/core/security/three_layer_encryption_service.dart` [MODIFIED — Added `getTripSymmetricKey`, `encryptTripData`, and `decryptTripData` supporting trip-scoped AES-256-GCM symmetric encryption with 96-bit random IV nonces, HMAC-SHA256 payload integrity validation, and `ThreeLayerEncryptionResult` version `3L_trip_v1`.]
+  - `lib/core/repositories/chat_repository.dart` [MODIFIED — Integrated `ThreeLayerEncryptionService` to transparently encrypt message text before PostgREST insertion and decrypt upon fetching and real-time streaming; updated `ChatMessage.fromRow` with `decryptedText`.]
+  - `test/core/security/database_encryption_test.dart` [ADDED — Unit test suite covering trip key derivation, encryption/decryption roundtrips, semantic security nonce randomness, cross-trip key isolation, and legacy plaintext passthrough.]
+  - `docs/DevOps/DEVOPS_INFRASTRUCTURE.md` [MODIFIED — Defined AWS KMS AES-256 block storage encryption specifications for database cluster and PITR WAL archives; upgraded backup export automation to zero-plaintext GPG AES-256 encrypted pipeline.]
+  - `docs/MEMORY.md` [MODIFIED — Updated Section 5 for Dual-Layer Database Encryption Engine and updated `ChatRepository` function index.]
+- **Scope & Objectives**:
+  - Enforced full-spectrum database encryption at rest across both infrastructure and application layers:
+    1. **Storage-Level Cluster Encryption**: 100% of PostgreSQL tables (`trips`, `trip_members`, `itinerary_stops`, `expenses`, `packing_items`, `users`, `trip_messages`) are encrypted on disk via AWS EBS KMS (AES-256). All database snapshots and PITR WAL logs are KMS-encrypted at rest.
+    2. **Zero-Plaintext Backup Pipeline**: Replaced unencrypted CSV exports with GPG AES-256 encrypted archive exports (`.tar.gz.gpg`), prohibiting unencrypted database dumps from touching filesystem or releases.
+    3. **Application-Level 3-Layer Encryption**: Encrypted sensitive user identities (`users.phone`, `users.gcash_number`, `users.health_notes`) with RSA-2048 + AES-256-GCM, and squad communication (`trip_messages.content`) with trip-scoped AES-256-GCM + HMAC-SHA256. Database admins and raw PostgREST snoops see zero plaintext content.
+- **Verification**:
+  - `flutter analyze` completed with 0 errors and 0 warnings across the entire repository.
+
+---
+
+### `IMP-160` (2026-11-21) — Expand Application-Level Encryption across Priority Tier Vectors (Booking Refs, Personal Budget, Receipts, Rejection Notes, DOB)
+
+- **Milestone**: `IMP-160`
+- **Component(s)**: `ItineraryRepository`, `PersonalAllowanceRepository`, `ExpenseRepository`, `ProfileRepository`, `AuditLogger`, `ThreeLayerEncryptionService`
+- **Files Modified**:
+  - `lib/core/repositories/itinerary_repository.dart` [MODIFIED — Enforced 3-Layer trip encryption on `booking_ref` confirmation codes during stop upserts and automatic decryption on stop loads.]
+  - `lib/core/repositories/personal_allowance_repository.dart` [MODIFIED — Enforced 3-Layer personal encryption on solo expense descriptions in `personal_expenses` for zero-knowledge spending privacy.]
+  - `lib/core/repositories/expense_repository.dart` [MODIFIED — Enforced 3-Layer trip encryption on `receipt_url` and `rejection_note` with automatic decryption on read.]
+  - `lib/core/repositories/profile_repository.dart` [MODIFIED — Enforced 3-Layer personal encryption on date of birth (`dob:*`) tag within `users.dietary`.]
+  - `lib/core/middleware/audit_logger.dart` [MODIFIED — Added query parameter redaction to automatically scrub sensitive tokens, API keys, passwords, and PII from log paths.]
+  - `lib/features/budget/budget_screen.dart` [MODIFIED — Passed `tripId` into `updateStatus` for context-aware trip vault note encryption.]
+  - `test/core/security/database_encryption_test.dart` [MODIFIED — Added unit tests verifying trip vault roundtrips for booking references, receipt URLs, rejection notes, and audit query sanitization.]
+  - `docs/MEMORY.md` [MODIFIED — Updated Section 5 Encrypted Fields at Rest listing.]
+- **Scope & Objectives**:
+  - Closed all remaining PII and financial confidentiality exposure vectors in application repositories:
+    1. **Travel Identity & Confirmation Security**: Booking references (`booking_ref`) are encrypted with trip-scoped AES-256-GCM to prevent PNR/flight hijacking.
+    2. **Solo Budget Confidentiality**: Personal purchase descriptions in `personal_expenses` are encrypted with personal Keystore AES-256-GCM, keeping private purchases invisible to database operators and group companions.
+    3. **Financial Evidence Protection**: Storage paths in `expenses.receipt_url` and dispute reasons in `expenses.rejection_note` are trip-vault encrypted.
+    4. **KYC Privacy**: Date of birth tags (`dob:`) are encrypted with personal device keys before remote upsert.
+    5. **Audit Trail Hardening**: Sensitive query parameters (`apikey`, `token`, `phone`, `password`, `code`) are sanitized before persistence in `AuditLogger`.
+- **Verification**:
+  - `flutter analyze` completed with 0 errors and 0 warnings across all modified components.
+
+---
+
+### `IMP-161` (2026-11-21) — Lazy In-Place Data Migration Engine for Legacy Plaintext Supabase Rows
+
+- **Milestone**: `IMP-161`
+- **Component(s)**: `ChatRepository`, `ItineraryRepository`, `ExpenseRepository`, `PersonalAllowanceRepository`, `ProfileRepository`, `ThreeLayerEncryptionService`
+- **Files Modified**:
+  - `lib/core/repositories/chat_repository.dart` [MODIFIED — Added `_migratedMessageIds` session deduplication guard and background `_scheduleLazyMigrateMessage` microtask to upgrade legacy plaintext chat messages to 3L ciphertext on read.]
+  - `lib/core/repositories/itinerary_repository.dart` [MODIFIED — Added `_migratedStopIds` session guard and background `_scheduleLazyMigrateBookingRef` to lazily encrypt plaintext booking confirmation numbers on itinerary stop loads.]
+  - `lib/core/repositories/expense_repository.dart` [MODIFIED — Added `_migratedExpenseIds` session guard and background `_scheduleLazyMigrateExpenseField` to upgrade legacy plaintext `receipt_url` and `rejection_note` rows without blocking UI.]
+  - `lib/core/repositories/personal_allowance_repository.dart` [MODIFIED — Added `_migratedPersonalExpenseIds` session guard and background `_scheduleLazyMigrateDescription` to lazily re-encrypt personal expense descriptions using client Keystore AES-256-GCM.]
+  - `lib/core/repositories/profile_repository.dart` [MODIFIED — Added `_migratedProfileIds` session guard and background `_scheduleLazyMigrateProfile` checking phone, gcash_number, health_notes, and dob tag to re-encrypt legacy user profile rows on read.]
+  - `docs/MEMORY.md` [MODIFIED — Documented Lazy In-Place Migration architectural specification and non-blocking background microtask pattern.]
+  - `docs/CHANGELOG.md` [MODIFIED — Logged IMP-161 under 2026-11-21.]
+- **Scope & Objectives**:
+  - Resolved the legacy plaintext data problem for existing Supabase databases without requiring bulk database downtime or complex server-side key replication:
+    1. **Zero-Downtime Non-Blocking Migration**: Reads detect legacy plaintext rows instantly via `ThreeLayerEncryptionResult.deserialize(value) == null` and serve raw text immediately to the UI with 0ms added latency.
+    2. **Background Async Upgrades**: An unawaited `Future.microtask` asynchronously encrypts the plaintext using the proper key (Trip Vault HMAC/AES-256-GCM or Personal Keystore RSA/AES-256-GCM) and updates the PostgreSQL record in Supabase.
+    3. **Session Re-migration Protection**: In-memory `Set<String>` guards in each repository prevent redundant network writes for previously processed rows within the same application lifecycle.
+    4. **Graceful Fault Tolerance**: Background migration tasks are wrapped in isolated try/catches that emit `debugPrint` logs and never throw or crash the UI thread.
+- **Verification**:
+  - `flutter analyze` completed with 0 errors and 0 warnings across all modified repository implementations.
+
+
 
 

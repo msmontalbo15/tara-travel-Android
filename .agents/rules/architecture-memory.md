@@ -57,4 +57,17 @@ Enforces factual ground truth across all Flutter and Supabase development in Tar
 - **No Unrequested Full-File Dumps**: Never read massive documentation files (`IMPLEMENTATION_MEMORY.md`, `MEMORY.md`, `CHANGELOG.md`) in their entirety unless explicitly directed. Use targeted line slices (`view_file` with StartLine/EndLine) or exact keyword grep (`grep_search`).
 - **No Automatic Full-Repo Audits**: Avoid triggering repository-wide file listings or multi-file inspections on general conversational prompts. Execute targeted, minimal file actions.
 
+## 8. 📚 Ground-Truth Anchor: Always Prioritize `docs/`
+
+- **Absolute Ground Truth**: All project context, schemas, governance, test cases, and architectural invariants in `d:\Spencer\Downloads\tara_travel\docs\` are the single source of truth for every task.
+  - **`docs/INDEX.md`**: Master index of screens, routes, providers, repositories, and services. Consult first for system navigation.
+  - **`docs/GOVERNANCE.md`**: Code standards, DevOps, security guidelines, and architectural rules.
+  - **`docs/MEMORY.md`**: Authoritative database schema definitions, forbidden columns, RLS helpers, and RPC catalog.
+  - **`docs/IMPLEMENTATION_MEMORY.md`**: Historical milestone tracker (`IMP-XXX`) and past architectural rationale.
+  - **`docs/test_cases_and_ui_approval.md`**: QA scenarios, UI approvals, and acceptance criteria.
+  - **`docs/ROADMAP.md` & `docs/CHANGELOG.md`**: Feature trajectory and release history.
+  - **`docs/DevOps/`**: Pipelines, deployment specifications, and release workflows.
+- **Precedence**: Any code or architecture decision must align with and adhere to the specifications in `docs/` without assumption or hallucination.
+
+
 
