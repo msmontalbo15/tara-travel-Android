@@ -56,3 +56,6 @@ flutter_*.log
 *.jks
 *.keystore
 android/key.properties
+
+
+docs/CHANGELOG.md
