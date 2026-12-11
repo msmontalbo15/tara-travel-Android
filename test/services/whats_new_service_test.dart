@@ -5,17 +5,6 @@ import 'package:tara_travel/core/services/app_version_service.dart';
 
 void main() {
   group('WhatsNewModel & ReleaseNotesData Unit Tests', () {
-    test('TaraReleaseManifest contains curated release notes for v1.0.1', () {
-      final v101 = SemanticVersion.parse('1.0.1+1');
-      final notes = TaraReleaseManifest.getForVersion(v101);
-
-      expect(notes.version.displayVersion, '1.0.1');
-      expect(notes.items.isNotEmpty, true);
-      expect(notes.items.any((item) => item.title.contains('Meet-up')), true);
-      expect(notes.items.any((item) => item.highlightTag == 'PLAN 11'), true);
-      expect(notes.items.any((item) => item.category == WhatsNewCategory.security), true);
-    });
-
     test('ReleaseNotesData.parse parses structured tags [NEW], [PERF], [SEC], [FIX]', () {
       const rawNotes = '''
 [NEW] Smart Assembly: Day 1 Stop 0 countdown and arrival sync.
@@ -42,15 +31,16 @@ void main() {
       expect(parsed.items[3].title, 'Battery Drain');
     });
 
-    test('ReleaseNotesData.parse falls back to TaraReleaseManifest when raw notes are empty or default', () {
+    test('ReleaseNotesData.parse returns empty items when raw notes are null or empty', () {
       final version = SemanticVersion.parse('1.0.1');
-      final parsedDefault = ReleaseNotesData.parse(
+      final parsedEmpty = ReleaseNotesData.parse(
         version: version,
-        rawNotes: 'General improvements and bug fixes.',
+        rawNotes: '   ',
       );
 
-      expect(parsedDefault.items.isNotEmpty, true);
-      expect(parsedDefault.items.any((i) => i.highlightTag == 'PLAN 11'), true);
+      expect(parsedEmpty.version.displayVersion, '1.0.1');
+      expect(parsedEmpty.tagline, 'Release v1.0.1');
+      expect(parsedEmpty.items, isEmpty);
     });
 
     test('SemanticVersion correctly distinguishes version upgrade delta', () {
