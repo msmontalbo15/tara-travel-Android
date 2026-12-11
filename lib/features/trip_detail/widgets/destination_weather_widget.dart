@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
@@ -17,6 +19,7 @@ class DestinationWeatherWidget extends ConsumerWidget {
   final String? nextStopTitle;
   final String? stopLocation;
   final String? primaryAddress;
+  final bool isGlassHeader;
 
   const DestinationWeatherWidget({
     super.key,
@@ -25,6 +28,7 @@ class DestinationWeatherWidget extends ConsumerWidget {
     this.nextStopTitle,
     this.stopLocation,
     @Deprecated('Use stopLocation') this.primaryAddress,
+    this.isGlassHeader = false,
   });
 
   @override
@@ -32,9 +36,74 @@ class DestinationWeatherWidget extends ConsumerWidget {
     final weatherAsync = ref.watch(tripCurrentWeatherProvider(tripId));
 
     return weatherAsync.when(
-      data: (weather) => _buildWeatherCard(context, weather),
-      loading: () => _buildLoadingCard(),
+      data: (weather) => isGlassHeader
+          ? _buildGlassHeaderPill(weather)
+          : _buildWeatherCard(context, weather),
+      loading: () =>
+          isGlassHeader ? const SizedBox.shrink() : _buildLoadingCard(),
       error: (_, __) => const SizedBox.shrink(),
+    );
+  }
+
+  Widget _buildGlassHeaderPill(WeatherData weather) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.25),
+              width: 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                weather.conditionIcon,
+                style: const TextStyle(fontSize: 18),
+              ),
+              const SizedBox(width: 6),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${weather.temperature.round()}°C',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    '${weather.rainProbability.round()}% rain',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: 0.8),
+                      height: 1.1,
+                    ),
+                  ),
+                ],
+              ),
+              if (weather.hasAlert) ...[
+                const SizedBox(width: 5),
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 13,
+                  color: AppColors.amber,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 

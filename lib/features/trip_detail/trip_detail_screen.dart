@@ -210,16 +210,7 @@ class _TripDashboardState extends ConsumerState<_TripDashboard> {
                       const SizedBox(height: 12),
                     ],
 
-                    // 1. Real-Time Destination Weather Forecast (Top Content Card)
-                    DestinationWeatherWidget(
-                      tripId: trip.id,
-                      destinationName: trip.destination,
-                      nextStopTitle: nextStop?.title,
-                      stopLocation: nextStop?.location,
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 2. Next Up: Ongoing Cockpit (Active Trips) OR Meet-up Assembly (Pre-departure) OR Standard Next Stop Hub Card
+                    // 1. Next Up: Ongoing Cockpit (Active Trips) OR Meet-up Assembly (Pre-departure) OR Standard Next Stop Hub Card
                     if (isActive) ...[
                       OngoingTripHud(
                         tripId: trip.id,
@@ -719,6 +710,17 @@ class _CollapsibleHeroHeader extends ConsumerWidget {
                         ),
                       ),
                     ),
+                  ),
+                ),
+
+                // Clear glass weather pill (upper right below action button)
+                Positioned(
+                  top: topPad + kToolbarHeight + 6,
+                  right: 12,
+                  child: DestinationWeatherWidget(
+                    tripId: trip.id,
+                    destinationName: trip.destination,
+                    isGlassHeader: true,
                   ),
                 ),
 

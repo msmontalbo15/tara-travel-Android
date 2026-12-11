@@ -135,14 +135,6 @@ class _CreateTripFlowState extends ConsumerState<CreateTripFlow> {
 
       if (mounted) setState(() => _loadingProgress = 0.65);
 
-      // Seed default packing items for this trip
-      try {
-        final packingRepo = ref.read(packingRepositoryProvider);
-        await packingRepo.seedDefaultItems(tripId);
-      } catch (e) {
-        debugPrint('[CreateTripFlow] packing seed error: $e');
-      }
-
       // Auto-insert shared transport expense commitment if enabled
       if (td != null && td.estimatedCost != null && td.estimatedCost! > 0) {
         try {

@@ -27,7 +27,8 @@ class NavigateToMemberSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final nav = ref.watch(navigationProvider);
     final isNavigatingToThisMember = nav.activeMemberRoute?.id == member.id;
-    final isHalfwayActive = isNavigatingToThisMember && nav.meetHalfwayPoint != null;
+    final isHalfwayActive =
+        isNavigatingToThisMember && nav.meetHalfwayPoint != null;
 
     final distKm = member.distanceKm?.abs() ?? 1.2;
     final distText = distKm < 1.0
