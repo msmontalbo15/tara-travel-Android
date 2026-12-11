@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS public.app_versions (
   maintenance_title text DEFAULT 'Under Scheduled Maintenance',
   maintenance_message text DEFAULT 'We are currently performing routine system upgrades to improve Tara Travel. Please check back shortly.',
   estimated_back_online timestamptz,
-  release_notes text DEFAULT 'General performance improvements and bug fixes.',
+  release_notes text DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -78,12 +78,12 @@ VALUES (
   'app-releases',
   'app-releases',
   true,
-  262144400,
+  262144000,
   ARRAY['application/vnd.android.package-archive', 'application/octet-stream']
 )
 ON CONFLICT (id) DO UPDATE SET
   public = true,
-  file_size_limit = 262144400,
+  file_size_limit = 262144000,
   allowed_mime_types = ARRAY['application/vnd.android.package-archive', 'application/octet-stream'];
 
 DROP POLICY IF EXISTS "public_read_app_releases" ON storage.objects;

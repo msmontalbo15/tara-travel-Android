@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import '../../../core/models/itinerary_model.dart';
 import '../../../core/models/member_model.dart' hide MemberStatus;
 import '../../../core/models/trip_model.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/providers/itinerary_provider.dart';
 import '../../../core/providers/profile_provider.dart';
 import '../../../core/providers/trip_provider.dart';
 import '../../../core/services/location_broadcast_service.dart';
@@ -21,6 +23,13 @@ class NavigationNotifier extends Notifier<NavigationState> {
     final profile = ref.watch(profileProvider);
     final tripAsync = ref.watch(activeTripProvider);
     final trip = tripAsync.asData?.value;
+    final itinerary = trip != null
+        ? ref.watch(ref.watch(itineraryProvider(trip.id))).asData?.value
+        : null;
+    final ItineraryStop? nextStop = itinerary?.days
+        .expand((d) => d.stops)
+        .cast<ItineraryStop?>()
+        .firstWhere((s) => s!.visitedAt == null, orElse: () => null);
     final currentUserId = ref.watch(currentUserProvider)?.id ?? 'me';
 
     final displayName = MemberModel.formatDisplayName(
@@ -69,10 +78,13 @@ class NavigationNotifier extends Notifier<NavigationState> {
       }
     }
 
-    // Destination coordinates from Trip Model
+    // Destination coordinates from next upcoming itinerary stop, or Trip Model
     double destLat = 14.5995;
     double destLng = 120.9842;
-    if (trip != null) {
+    if (nextStop?.lat != null && nextStop?.lng != null) {
+      destLat = nextStop!.lat!;
+      destLng = nextStop.lng!;
+    } else if (trip != null) {
       if (trip.destinationDetails != null) {
         destLat = (trip.destinationDetails!['lat'] as num?)?.toDouble() ??
             (trip.departureLat ?? 14.5995);
@@ -95,24 +107,29 @@ class NavigationNotifier extends Notifier<NavigationState> {
       initialDistanceKm = (meters / 1000.0);
     }
 
+    final etaMin = (initialDistanceKm / 0.6).clamp(5, 300).toInt();
+    final nextStopTimeStr = nextStop?.startTime != null
+        ? '${nextStop!.startTime!.hourOfPeriod == 0 ? 12 : nextStop.startTime!.hourOfPeriod}:${nextStop.startTime!.minute.toString().padLeft(2, '0')} ${nextStop.startTime!.period.name.toUpperCase()}'
+        : '$etaMin min away';
+
     final destination = trip == null
         ? defaultDestination
         : NavDestination(
-            name: trip.name,
-            address: trip.destination,
+            name: nextStop?.title ?? trip.name,
+            address: nextStop?.location ?? trip.destination,
             confirmationCode: 'TARA-${trip.id.length >= 4 ? trip.id.substring(0, 4).toUpperCase() : "TRIP"}',
             distanceKm: initialDistanceKm,
-            eta: '${(initialDistanceKm / 0.6).clamp(5, 300).toInt()} min',
-            durationMin: (initialDistanceKm / 0.6).clamp(5, 300).toInt(),
-            nextStopName: 'Arrive at destination',
-            nextStopTime: '${(initialDistanceKm / 0.6).clamp(5, 300).toInt()}m away',
+            eta: '$etaMin min',
+            durationMin: etaMin,
+            nextStopName: nextStop?.title ?? 'Arrive at destination',
+            nextStopTime: nextStopTimeStr,
             latitude: destLat,
             longitude: destLng,
           );
 
     final turn = TurnInstruction(
       distanceLabel: initialDistanceKm < 1.0 ? 'In ${(initialDistanceKm * 1000).toInt()} m' : 'In 300 m',
-      instruction: 'Proceed along route toward ${trip?.destination ?? destination.name}',
+      instruction: 'Proceed along route toward ${nextStop?.title ?? trip?.destination ?? destination.name}',
       kmLeft: initialDistanceKm,
     );
 

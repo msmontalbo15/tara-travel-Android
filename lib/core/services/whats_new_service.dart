@@ -10,6 +10,7 @@ class WhatsNewService {
   static const String _kLastSeenAppVersion = 'tara_last_seen_app_version';
   static const String _kLastSnoozeTimestamp = 'tara_last_snooze_update_timestamp';
   static const String _kLastSnoozeVersion = 'tara_last_snooze_version';
+  static const String _kCachedReleaseNotesPrefix = 'tara_cached_release_notes_';
 
   static const FlutterSecureStorage _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(
@@ -120,6 +121,29 @@ class WhatsNewService {
     } catch (e) {
       debugPrint('[WhatsNewService] isUpdatePromptSnoozed error: $e');
       return false;
+    }
+  }
+
+  /// Caches raw release notes for [version] in secure storage for offline post-update display.
+  Future<void> cacheReleaseNotes(String version, String rawNotes) async {
+    if (rawNotes.trim().isEmpty) return;
+    try {
+      await _storage.write(
+        key: '$_kCachedReleaseNotesPrefix$version',
+        value: rawNotes,
+      );
+    } catch (e) {
+      debugPrint('[WhatsNewService] cacheReleaseNotes error: $e');
+    }
+  }
+
+  /// Retrieves cached raw release notes for [version], or null if not cached.
+  Future<String?> getCachedReleaseNotes(String version) async {
+    try {
+      return await _storage.read(key: '$_kCachedReleaseNotesPrefix$version');
+    } catch (e) {
+      debugPrint('[WhatsNewService] getCachedReleaseNotes error: $e');
+      return null;
     }
   }
 

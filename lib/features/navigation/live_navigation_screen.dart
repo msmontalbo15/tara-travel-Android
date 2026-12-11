@@ -75,7 +75,7 @@ class _LiveNavigationScreenState extends ConsumerState<LiveNavigationScreen>
 
   bool get _isDarkTab {
     final i = _tabController.index;
-    return i == 0 || i == 3; // Live Map + Arrived use dark backgrounds
+    return i == 0 || i == 2 || i == 3; // Live Map, Proximity, Arrived use dark backgrounds
   }
 
   @override
@@ -183,12 +183,16 @@ class _NavHeader extends ConsumerWidget {
                     children: [
                       Text(
                         nav.destination.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: AppTextStyles.headlineSmall.copyWith(
                           color: isDark ? Colors.white : AppColors.textPrimary,
                         ),
                       ),
                       Text(
                         _phaseLabel(nav),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           color: isDark
@@ -214,6 +218,7 @@ class _NavHeader extends ConsumerWidget {
           const SizedBox(height: 10),
           TabBar(
             controller: tabController,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
             tabs: tabs
                 .map((t) => Tab(
                       height: 42,
@@ -221,8 +226,14 @@ class _NavHeader extends ConsumerWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(t.icon, size: 14),
-                          const SizedBox(width: 5),
-                          Text(t.label),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              t.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ],
                       ),
                     ))
@@ -291,7 +302,34 @@ class _LiveBadgeState extends State<_LiveBadge>
   @override
   Widget build(BuildContext context) {
     if (widget.isArrived) {
+      if (!widget.isLive) {
       return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.pause_circle_outline_rounded,
+                color: Colors.white70, size: 12),
+            SizedBox(width: 4),
+            Text(
+              'PAUSED',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white70,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: const Color(0xFF34A853).withValues(alpha: 0.15),
@@ -309,6 +347,33 @@ class _LiveBadgeState extends State<_LiveBadge>
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 color: Color(0xFF34A853),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!widget.isLive) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.pause_circle_outline_rounded,
+                color: Colors.white70, size: 12),
+            SizedBox(width: 4),
+            Text(
+              'PAUSED',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Colors.white70,
+                letterSpacing: 0.5,
               ),
             ),
           ],
@@ -366,7 +431,9 @@ class _SosPanicButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tooltip(
+      message: 'SOS Emergency',
+      child: GestureDetector(
       onTap: () {
         HapticFeedback.heavyImpact();
         SosEmergencyModal.show(context);
@@ -402,6 +469,7 @@ class _SosPanicButton extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -418,7 +486,9 @@ class _PrivacyToggleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tooltip(
+      message: isGhost ? 'Ghost Mode Active' : 'Location Privacy',
+      child: GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
         PrivacyControlSheet.show(context);
@@ -442,6 +512,7 @@ class _PrivacyToggleButton extends StatelessWidget {
               : (isDark ? Colors.white70 : AppColors.textSecondary),
         ),
       ),
+    ),
     );
   }
 }

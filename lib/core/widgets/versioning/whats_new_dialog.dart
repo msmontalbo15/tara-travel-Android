@@ -84,7 +84,7 @@ class _WhatsNewDialogState extends State<WhatsNewDialog> {
   bool _isDownloading = false;
   WhatsNewCategory? _selectedCategoryFilter;
 
-  late final ReleaseNotesData _releaseNotes;
+  late ReleaseNotesData _releaseNotes;
   late final SemanticVersion _targetVersion;
 
   @override
@@ -97,6 +97,7 @@ class _WhatsNewDialogState extends State<WhatsNewDialog> {
     if (widget.mode == WhatsNewMode.updateAvailable && widget.checkResult?.remoteConfig != null) {
       final remote = widget.checkResult!.remoteConfig!;
       _targetVersion = remote.latestVersion;
+      _whatsNewService.cacheReleaseNotes(_targetVersion.displayVersion, remote.releaseNotes);
       _releaseNotes = _whatsNewService.getReleaseNotes(
         version: _targetVersion,
         rawNotes: remote.releaseNotes,
@@ -107,10 +108,28 @@ class _WhatsNewDialogState extends State<WhatsNewDialog> {
           widget.checkResult?.currentVersion ??
           SemanticVersion.parse(AppVersionService.currentAppVersionString);
       final rawNotes = widget.checkResult?.remoteConfig?.releaseNotes;
+      if (rawNotes != null && rawNotes.trim().isNotEmpty) {
+        _whatsNewService.cacheReleaseNotes(_targetVersion.displayVersion, rawNotes);
+      }
       _releaseNotes = _whatsNewService.getReleaseNotes(
         version: _targetVersion,
         rawNotes: rawNotes,
       );
+      if (rawNotes == null || rawNotes.trim().isEmpty) {
+        _loadCachedNotesIfAvailable();
+      }
+    }
+  }
+
+  Future<void> _loadCachedNotesIfAvailable() async {
+    final cached = await _whatsNewService.getCachedReleaseNotes(_targetVersion.displayVersion);
+    if (cached != null && cached.trim().isNotEmpty && mounted) {
+      setState(() {
+        _releaseNotes = _whatsNewService.getReleaseNotes(
+          version: _targetVersion,
+          rawNotes: cached,
+        );
+      });
     }
   }
 

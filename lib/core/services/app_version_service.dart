@@ -117,7 +117,7 @@ class AppVersionInfo {
       maintenanceMessage: map['maintenance_message'] as String? ??
           'We are currently performing routine system upgrades. Please check back shortly.',
       estimatedBackOnline: estimatedStr != null ? DateTime.tryParse(estimatedStr) : null,
-      releaseNotes: map['release_notes'] as String? ?? 'General improvements and bug fixes.',
+      releaseNotes: (map['release_notes'] as String?)?.trim() ?? '',
       createdAt: createdStr != null ? (DateTime.tryParse(createdStr) ?? DateTime.now()) : DateTime.now(),
     );
   }
@@ -164,20 +164,40 @@ class VersionCheckResult {
 class AppVersionService {
   final SupabaseClient _supabase;
 
-  /// Default baseline version corresponding to `pubspec.yaml` or injected via `--dart-define=APP_VERSION=...`.
+  /// Compile-time fallback version (overridable via `--dart-define=APP_VERSION=...`).
+  /// Prefer [getRuntimeVersion] which reads the single source of truth from `pubspec.yaml` via [PackageInfo].
   static const String currentAppVersionString =
       String.fromEnvironment('APP_VERSION', defaultValue: '1.0.1+1');
 
+  static String? _cachedRuntimeVersion;
+
   /// Formatted current version without build metadata for user-facing surfaces (e.g. `1.0.1`).
   static String get currentAppDisplayVersion =>
-      SemanticVersion.parse(currentAppVersionString).displayVersion;
+      SemanticVersion.parse(_cachedRuntimeVersion ?? currentAppVersionString).displayVersion;
+
+  /// Reads the runtime version from [PackageInfo] (`pubspec.yaml` single source of truth)
+  /// and caches it for synchronous display helpers.
+  static Future<SemanticVersion> getRuntimeVersion() async {
+    if (_cachedRuntimeVersion != null) {
+      return SemanticVersion.parse(_cachedRuntimeVersion!);
+    }
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final build = info.buildNumber.isNotEmpty ? '+${info.buildNumber}' : '';
+      _cachedRuntimeVersion = '${info.version}$build';
+      return SemanticVersion.parse(_cachedRuntimeVersion!);
+    } catch (e) {
+      debugPrint('[AppVersionService] PackageInfo fallback: $e');
+      return SemanticVersion.parse(currentAppVersionString);
+    }
+  }
 
   AppVersionService({SupabaseClient? supabaseClient})
       : _supabase = supabaseClient ?? Supabase.instance.client;
 
   /// Returns the current runtime SemanticVersion of the mobile app.
   SemanticVersion getCurrentVersion() {
-    return SemanticVersion.parse(currentAppVersionString);
+    return SemanticVersion.parse(_cachedRuntimeVersion ?? currentAppVersionString);
   }
 
   /// Queries Supabase `public.app_versions` and evaluates version gate.
@@ -185,7 +205,7 @@ class AppVersionService {
     String platform = 'android',
     SemanticVersion? currentVersionOverride,
   }) async {
-    final current = currentVersionOverride ?? getCurrentVersion();
+    final current = currentVersionOverride ?? await getRuntimeVersion();
 
     try {
       final response = await _supabase

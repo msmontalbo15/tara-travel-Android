@@ -67,117 +67,6 @@ class WhatsNewItem {
   IconData get effectiveIcon => iconOverride ?? category.icon;
 }
 
-/// Curated release manifest containing authoritative update notes per version.
-class TaraReleaseManifest {
-  TaraReleaseManifest._();
-
-  /// Curated changelog items for known Tara Travel app versions.
-  static final Map<String, ReleaseNotesData> _manifest = {
-    '1.0.1': ReleaseNotesData(
-      version: SemanticVersion.parse('1.0.1+1'),
-      tagline: 'Meet-up arrival countdowns, Philippine geocoding & enhanced travel pacing.',
-      items: const [
-        WhatsNewItem(
-          title: 'Smart Meet-up & Departure Advisory',
-          description:
-              'Automatic Day 1 Stop 0 assembly countdown with customizable grace periods, companion check-ins, and GPS departure detection.',
-          category: WhatsNewCategory.feature,
-          highlightTag: 'PLAN 11',
-          iconOverride: Icons.place_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Philippine Offline Geocoding',
-          description:
-              'Instant high-speed offline search and coordinates across all 17 regions, 82 provinces, and 1,600+ municipalities.',
-          category: WhatsNewCategory.feature,
-          highlightTag: 'LOCAL-FIRST',
-          iconOverride: Icons.map_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Tara AI Travel Copilot',
-          description:
-              'Context-aware travel assistant providing day-by-day itinerary suggestions, pacing recommendations, and packing lists.',
-          category: WhatsNewCategory.feature,
-          highlightTag: 'AI COPILOT',
-          iconOverride: Icons.auto_awesome_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Vehicle Garage & Fuel Pacing',
-          description:
-              'Track personal vehicles, real-time DOE fuel averages, and exact per-kilometer road trip fuel budgets.',
-          category: WhatsNewCategory.improvement,
-          highlightTag: 'GARAGE',
-          iconOverride: Icons.directions_car_filled_rounded,
-        ),
-        WhatsNewItem(
-          title: 'MPIN Local Vault & Privacy Lock',
-          description:
-              '3-layer cryptographic encryption with biometric Face ID / Fingerprint verification and strict NPC RA 10173 data isolation.',
-          category: WhatsNewCategory.security,
-          highlightTag: 'SECURITY',
-          iconOverride: Icons.lock_outline_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Battery & GPS Navigation Refinements',
-          description:
-              'Optimized geofence polling and background presence updates for extended battery life on cross-island road trips.',
-          category: WhatsNewCategory.fix,
-          highlightTag: 'OPTIMIZATION',
-          iconOverride: Icons.battery_charging_full_rounded,
-        ),
-      ],
-    ),
-    '1.0.0': ReleaseNotesData(
-      version: SemanticVersion.parse('1.0.0+1'),
-      tagline: 'Welcome to Tara Travel — Local-first group travel planning for the Philippines.',
-      items: const [
-        WhatsNewItem(
-          title: 'Collaborative Group Itineraries',
-          description:
-              'Build multi-day travel schedules together with real-time sync, companion check-ins, and live itinerary docks.',
-          category: WhatsNewCategory.feature,
-          iconOverride: Icons.calendar_today_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Split Expenses & GCash / Maya Receipts',
-          description:
-              'Effortlessly divide travel bills, track who paid what, and settle debts with local payment links.',
-          category: WhatsNewCategory.feature,
-          iconOverride: Icons.account_balance_wallet_rounded,
-        ),
-        WhatsNewItem(
-          title: 'Offline-First Synchronization',
-          description:
-              'Your trips, packing lists, and notes stay available even when traveling through low-reception islands and mountain passes.',
-          category: WhatsNewCategory.improvement,
-          iconOverride: Icons.cloud_off_rounded,
-        ),
-      ],
-    ),
-  };
-
-  /// Returns curated release notes for a version, or default fallback.
-  static ReleaseNotesData getForVersion(SemanticVersion version) {
-    final key = version.displayVersion;
-    if (_manifest.containsKey(key)) {
-      return _manifest[key]!;
-    }
-    // Return latest available or baseline
-    return _manifest['1.0.1'] ??
-        ReleaseNotesData(
-          version: version,
-          tagline: 'Latest performance updates and feature improvements.',
-          items: const [
-            WhatsNewItem(
-              title: 'General Improvements',
-              description: 'Stability enhancements, improved offline caching, and bug fixes.',
-              category: WhatsNewCategory.improvement,
-            ),
-          ],
-        );
-  }
-}
-
 /// Fully parsed release notes representation for presentation in UI.
 class ReleaseNotesData {
   final SemanticVersion version;
@@ -193,19 +82,18 @@ class ReleaseNotesData {
   });
 
   /// Dynamically parses raw release notes text (e.g. from Supabase remote config)
-  /// into structured [WhatsNewItem] entries with fallback to [TaraReleaseManifest].
+  /// into structured [WhatsNewItem] entries with a generic fallback when empty.
   factory ReleaseNotesData.parse({
     required SemanticVersion version,
     String? rawNotes,
     DateTime? releaseDate,
   }) {
-    if (rawNotes == null || rawNotes.trim().isEmpty || rawNotes == 'General improvements and bug fixes.') {
-      final manifestData = TaraReleaseManifest.getForVersion(version);
+    if (rawNotes == null || rawNotes.trim().isEmpty) {
       return ReleaseNotesData(
         version: version,
-        releaseDate: releaseDate ?? manifestData.releaseDate,
-        tagline: manifestData.tagline,
-        items: manifestData.items,
+        releaseDate: releaseDate,
+        tagline: 'Release v${version.displayVersion}',
+        items: const [],
       );
     }
 
@@ -282,7 +170,12 @@ class ReleaseNotesData {
     }
 
     if (parsedItems.isEmpty) {
-      return TaraReleaseManifest.getForVersion(version);
+      return ReleaseNotesData(
+        version: version,
+        releaseDate: releaseDate,
+        tagline: 'Release v${version.displayVersion}',
+        items: const [],
+      );
     }
 
     return ReleaseNotesData(

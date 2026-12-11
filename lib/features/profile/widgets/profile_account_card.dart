@@ -52,11 +52,6 @@ class _ProfileAccountCardState extends ConsumerState<ProfileAccountCard> {
           ),
         );
       } else if (result.isSoftUpdate) {
-        AppFeedback.showSuccess(
-          context,
-          'New update available (v${result.remoteConfig?.latestVersion.displayVersion})! Tap Update to install.',
-          title: 'Update Ready 🚀',
-        );
         WhatsNewDialog.showSheet(
           context,
           mode: WhatsNewMode.updateAvailable,
@@ -65,8 +60,13 @@ class _ProfileAccountCardState extends ConsumerState<ProfileAccountCard> {
       } else {
         AppFeedback.showSuccess(
           context,
-          'You\'re on the latest version of Tara Travel (v${result.currentVersion.displayVersion}) ✨',
+          'You\'re on the latest version (v${result.currentVersion.displayVersion}) ✨',
           title: 'Up to Date',
+        );
+        WhatsNewDialog.showSheet(
+          context,
+          mode: WhatsNewMode.whatsNew,
+          checkResult: result,
         );
       }
     } catch (e) {
@@ -648,7 +648,7 @@ class _ProfileAccountCardState extends ConsumerState<ProfileAccountCard> {
                           Text(
                             hasUpdate
                                 ? 'v${latestVersion?.displayVersion ?? 'New'} available • Tap to update'
-                                : 'v${AppVersionService.currentAppDisplayVersion} • Tap to check for updates',
+                                : 'v${AppVersionService.currentAppDisplayVersion} • Check updates & what\'s new',
                             style: TextStyle(
                               fontSize: 12,
                               color: hasUpdate ? AppColors.primary : AppColors.textSecondary,

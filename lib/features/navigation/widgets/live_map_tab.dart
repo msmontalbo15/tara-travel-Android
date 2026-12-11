@@ -238,13 +238,16 @@ class _LiveMapTabState extends ConsumerState<LiveMapTab> {
                           child: _RealSosMarker(beacon: nav.activeSos!),
                         ),
 
-                      // 4. Companion Markers (from real Supabase members)
-                      ...nav.members.where((m) => !m.isMe).map((m) {
-                        final lat = m.latitude ?? (myLatLng.latitude + (m.id.hashCode % 100 - 50) * 0.0003);
-                        final lng = m.longitude ?? (myLatLng.longitude + (m.id.hashCode % 90 - 45) * 0.0003);
-
+                      // 4. Companion Markers (only members actively sharing real coordinates)
+                      ...nav.members
+                          .where((m) =>
+                              !m.isMe &&
+                              m.latitude != null &&
+                              m.longitude != null &&
+                              m.status != MemberStatus.offline)
+                          .map((m) {
                         return Marker(
-                          point: LatLng(lat, lng),
+                          point: LatLng(m.latitude!, m.longitude!),
                           width: 60,
                           height: 70,
                           alignment: Alignment.topCenter,
@@ -773,11 +776,11 @@ class _MapControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 36,
-      height: 36,
+      width: 46,
+      height: 46,
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.95),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: const [
           BoxShadow(
             color: Colors.black26,
@@ -786,7 +789,7 @@ class _MapControl extends StatelessWidget {
           ),
         ],
       ),
-      child: Icon(icon, size: 18, color: color),
+      child: Icon(icon, size: 22, color: color),
     );
   }
 }
