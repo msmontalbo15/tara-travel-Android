@@ -184,6 +184,7 @@ class _TaraAppState extends State<TaraApp> with WidgetsBindingObserver {
               return ItineraryScreen(
                 targetStopId: args['targetStopId'] as String?,
                 targetDayNumber: args['targetDayNumber'] as int?,
+                openStopDetail: args['openStopDetail'] == true,
               );
             }
             return const ItineraryScreen();

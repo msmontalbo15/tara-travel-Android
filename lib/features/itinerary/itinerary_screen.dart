@@ -48,12 +48,14 @@ class ItineraryScreen extends ConsumerStatefulWidget {
   final bool showHeader;
   final String? targetStopId;
   final int? targetDayNumber;
+  final bool openStopDetail;
 
   const ItineraryScreen({
     super.key,
     this.showHeader = true,
     this.targetStopId,
     this.targetDayNumber,
+    this.openStopDetail = false,
   });
 
   @override
@@ -65,7 +67,9 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
   String? _editingStopId;
   String? _focusedStopId;
   int? _focusedDayNumber;
+  bool _openStopDetail = false;
   bool _hasAttemptedScroll = false;
+  bool _hasOpenedStopDetail = false;
   final Map<String, GlobalKey> _stopKeys = {};
 
   // ── Arrival Detection & Geofence State ────────────────────────────────────
@@ -79,6 +83,7 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
     super.initState();
     _focusedStopId = widget.targetStopId;
     _focusedDayNumber = widget.targetDayNumber;
+    _openStopDetail = widget.openStopDetail;
     _startGpsGeofencing();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final trip = ref.read(activeTripProvider).value;
@@ -96,11 +101,12 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
       if (args is Map<String, dynamic>) {
         _focusedStopId = args['targetStopId'] as String?;
         _focusedDayNumber = args['targetDayNumber'] as int?;
+        _openStopDetail = _openStopDetail || (args['openStopDetail'] == true);
       }
     }
   }
 
-  void _scrollToFocusedStop() {
+  void _scrollToFocusedStop({VoidCallback? onScrollComplete}) {
     if (_focusedStopId == null || _hasAttemptedScroll) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -119,6 +125,20 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
               _hasAttemptedScroll = true;
             });
           }
+          if (onScrollComplete != null) {
+            Future.delayed(const Duration(milliseconds: 550), () {
+              if (mounted) onScrollComplete();
+            });
+          }
+        } else if (onScrollComplete != null) {
+          if (mounted) {
+            setState(() {
+              _hasAttemptedScroll = true;
+            });
+          }
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (mounted) onScrollComplete();
+          });
         }
       });
     });
@@ -416,10 +436,13 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
             final notifier =
                 ref.read(ref.read(itineraryProvider(trip.id)).notifier);
 
-            // If target day number was provided and differs from activeDay, automatically switch to it
-            if (_focusedDayNumber != null && days.isNotEmpty) {
-              final targetIdx =
-                  days.indexWhere((d) => d.dayNumber == _focusedDayNumber);
+            // If target day number (or target stop) was provided and differs from activeDay, automatically switch to it
+            if (days.isNotEmpty &&
+                (_focusedDayNumber != null || _focusedStopId != null)) {
+              final targetIdx = _focusedDayNumber != null
+                  ? days.indexWhere((d) => d.dayNumber == _focusedDayNumber)
+                  : days.indexWhere(
+                      (d) => d.stops.any((s) => s.id == _focusedStopId));
               if (targetIdx != -1 && targetIdx != activeDay) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   notifier.setActiveDay(targetIdx);
@@ -429,7 +452,34 @@ class _ItineraryScreenState extends ConsumerState<ItineraryScreen> {
 
             // Trigger scroll to focused winning stop
             if (_focusedStopId != null && !_hasAttemptedScroll) {
-              _scrollToFocusedStop();
+              _scrollToFocusedStop(
+                onScrollComplete: (_openStopDetail && !_hasOpenedStopDetail)
+                    ? () {
+                        if (!mounted || _hasOpenedStopDetail) return;
+                        for (var dIdx = 0; dIdx < days.length; dIdx++) {
+                          final day = days[dIdx];
+                          final sIdx = day.stops
+                              .indexWhere((s) => s.id == _focusedStopId);
+                          if (sIdx != -1) {
+                            _hasOpenedStopDetail = true;
+                            _showStopDetail(
+                              context,
+                              day.stops[sIdx],
+                              trip.members,
+                              dIdx,
+                              trip.id,
+                              day.date,
+                              currentUserId: currentMember?.id,
+                              canManage: canManageItinerary,
+                              previousStop:
+                                  sIdx > 0 ? day.stops[sIdx - 1] : null,
+                            );
+                            break;
+                          }
+                        }
+                      }
+                    : null,
+              );
             }
 
             final currentDay = (days.isNotEmpty && activeDay < days.length)

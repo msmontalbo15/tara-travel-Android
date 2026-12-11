@@ -218,8 +218,16 @@ class _TripDashboardState extends ConsumerState<_TripDashboard> {
                         nextStop: nextStop,
                         totalStops: totalStops,
                         visitedStops: visitedStops,
-                        onOpenItinerary: () =>
-                            Navigator.pushNamed(context, '/itinerary'),
+                        onOpenItinerary: () => Navigator.pushNamed(
+                          context,
+                          '/itinerary',
+                          arguments: nextStop != null
+                              ? {
+                                  'targetStopId': nextStop.id,
+                                  'openStopDetail': true,
+                                }
+                              : null,
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ] else if ((trip.departurePoint != null &&
@@ -232,8 +240,16 @@ class _TripDashboardState extends ConsumerState<_TripDashboard> {
                         trip: trip,
                         nextStop: nextStop,
                         nextStopDate: nextStopDate,
-                        onOpenItinerary: () =>
-                            Navigator.pushNamed(context, '/itinerary'),
+                        onOpenItinerary: () => Navigator.pushNamed(
+                          context,
+                          '/itinerary',
+                          arguments: nextStop != null
+                              ? {
+                                  'targetStopId': nextStop.id,
+                                  'openStopDetail': true,
+                                }
+                              : null,
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ] else ...[
@@ -244,7 +260,16 @@ class _TripDashboardState extends ConsumerState<_TripDashboard> {
                         totalStops: totalStops,
                         visitedStops: visitedStops,
                         dayCount: itineraryDayCount,
-                        onTap: () => Navigator.pushNamed(context, '/itinerary'),
+                        onTap: () => Navigator.pushNamed(
+                          context,
+                          '/itinerary',
+                          arguments: nextStop != null
+                              ? {
+                                  'targetStopId': nextStop.id,
+                                  'openStopDetail': true,
+                                }
+                              : null,
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ],
