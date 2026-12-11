@@ -19,7 +19,6 @@ import '../../core/widgets/navigation/floating_nav_bar.dart';
 import '../../core/widgets/shimmer_loading.dart';
 import '../../core/utils/jit_guard.dart';
 import '../../core/utils/trip_conflict_helper.dart';
-import '../../core/services/app_version_service.dart';
 import '../../core/services/whats_new_service.dart';
 import '../../core/services/active_trip_background_coordinator.dart';
 import '../../core/widgets/versioning/whats_new_dialog.dart';
@@ -191,21 +190,6 @@ class _HomeBodyState extends ConsumerState<_HomeBody> {
         if (shouldShow) {
           WhatsNewDialog.showSheet(context, mode: WhatsNewMode.whatsNew);
           return;
-        }
-
-        final versionResult = await ref.read(appVersionCheckProvider.future);
-        if (!mounted) return;
-
-        if (versionResult.isSoftUpdate && versionResult.remoteConfig != null) {
-          final targetVer = versionResult.remoteConfig!.latestVersion.toString();
-          final isSnoozed = await whatsNewService.isUpdatePromptSnoozed(targetVersion: targetVer);
-          if (!isSnoozed && mounted) {
-            WhatsNewDialog.showSheet(
-              context,
-              mode: WhatsNewMode.updateAvailable,
-              checkResult: versionResult,
-            );
-          }
         }
       } catch (e) {
         debugPrint('[HomeScreen] WhatsNew/Update check warning: $e');

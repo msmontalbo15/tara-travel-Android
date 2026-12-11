@@ -174,6 +174,7 @@ class PackingNotifier extends Notifier<PackingState> {
   // ── Item Mutations ────────────────────────────────────────────────
 
   Future<void> toggleItem(String categoryId, String itemId) async {
+    final prevCategories = state.categories;
     // Optimistic local update
     final cats = _mapCategories(categoryId, (items) {
       return items.map((i) {
@@ -185,8 +186,17 @@ class PackingNotifier extends Notifier<PackingState> {
 
     // Persist
     final checked = _findItem(categoryId, itemId)?.isChecked ?? false;
-    if (state.tripId != null) {
+    if (state.tripId == null) {
+      debugPrint('[PackingNotifier] toggleItem skipped: state.tripId is null (itemId=$itemId)');
+      return;
+    }
+    try {
       await ref.read(packingRepositoryProvider).toggleItem(itemId, checked);
+      debugPrint('[PackingNotifier] toggleItem persisted: itemId=$itemId checked=$checked');
+    } catch (e) {
+      debugPrint('[PackingNotifier] toggleItem failed: itemId=$itemId error=$e');
+      state = state.copyWith(categories: prevCategories);
+      rethrow;
     }
   }
 
@@ -295,7 +305,10 @@ class PackingNotifier extends Notifier<PackingState> {
     MemberModel? assignedMember,
   }) async {
     final tripId = state.tripId;
-    if (tripId == null) return;
+    if (tripId == null) {
+      debugPrint('[PackingNotifier] addItemToCategory skipped: state.tripId is null (categoryId=$categoryId, itemName=$itemName)');
+      return;
+    }
 
     // ── Duplicate guard: skip if item with same name already exists in same sub-category ──
     final normalizedNew = itemName.trim().toLowerCase();
@@ -305,37 +318,46 @@ class PackingNotifier extends Notifier<PackingState> {
           (i) => i.name.trim().toLowerCase() == normalizedNew &&
                  (i.subCategory?.trim().toLowerCase() == normalizedSub),
         ) ?? false;
-    if (isDuplicate) return;
+    if (isDuplicate) {
+      debugPrint('[PackingNotifier] addItemToCategory skipped: duplicate "$itemName" in $categoryId');
+      return;
+    }
 
     final repo = ref.read(packingRepositoryProvider);
     final roleLabel = assignedMember?.roles.isNotEmpty == true
         ? assignedMember!.roles.first.displayName
         : assignedMember != null ? 'Trip Member' : null;
 
-    final newItem = await repo.addItem(
-      tripId: tripId,
-      category: categoryId,
-      name: itemName,
-      isAiSuggested: isAiSuggested,
-      isCritical: isCritical,
-      subCategory: subCategory,
-      assignedMemberId: assignedMember?.id,
-      assignedMemberName: assignedMember?.name,
-      assignedMemberInitials: assignedMember?.initials,
-      assignedMemberColor: assignedMember?.color.toARGB32(),
-      memberRole: roleLabel,
-    );
-
-    // Auto-expand category when adding an item
-    final cats = state.categories.map((c) {
-      if (c.id != categoryId) return c;
-      return c.copyWith(
-        items: [...c.items, newItem],
-        isExpanded: true,
+    try {
+      final newItem = await repo.addItem(
+        tripId: tripId,
+        category: categoryId,
+        name: itemName,
+        isAiSuggested: isAiSuggested,
+        isCritical: isCritical,
+        subCategory: subCategory,
+        assignedMemberId: assignedMember?.id,
+        assignedMemberName: assignedMember?.name,
+        assignedMemberInitials: assignedMember?.initials,
+        assignedMemberColor: assignedMember?.color.toARGB32(),
+        memberRole: roleLabel,
       );
-    }).toList();
+      debugPrint('[PackingNotifier] addItemToCategory persisted: id=${newItem.id} name=${newItem.name} category=$categoryId');
 
-    state = state.copyWith(categories: cats);
+      // Auto-expand category when adding an item
+      final cats = state.categories.map((c) {
+        if (c.id != categoryId) return c;
+        return c.copyWith(
+          items: [...c.items, newItem],
+          isExpanded: true,
+        );
+      }).toList();
+
+      state = state.copyWith(categories: cats);
+    } catch (e) {
+      debugPrint('[PackingNotifier] addItemToCategory failed: category=$categoryId item=$itemName error=$e');
+      rethrow;
+    }
   }
 
   Future<void> updateItemSubCategory(
@@ -352,34 +374,65 @@ class PackingNotifier extends Notifier<PackingState> {
         );
       }).toList();
     });
+    final prevCategories = state.categories;
     state = state.copyWith(categories: cats);
 
     if (state.tripId != null) {
-      await ref.read(packingRepositoryProvider).updateItemSubCategory(
-            itemId,
-            subCategory,
-          );
+      try {
+        await ref.read(packingRepositoryProvider).updateItemSubCategory(
+              itemId,
+              subCategory,
+            );
+      } catch (e) {
+        state = state.copyWith(categories: prevCategories);
+        rethrow;
+      }
     }
   }
 
   Future<void> removeItem(String categoryId, String itemId) async {
+    final prevCategories = state.categories;
     final cats = _mapCategories(categoryId, (items) {
       return items.where((i) => i.id != itemId).toList();
     });
     state = state.copyWith(categories: cats);
 
-    if (state.tripId != null) {
+    if (state.tripId == null) {
+      debugPrint('[PackingNotifier] removeItem skipped: state.tripId is null (itemId=$itemId)');
+      return;
+    }
+    try {
       await ref.read(packingRepositoryProvider).deleteItem(itemId);
+      debugPrint('[PackingNotifier] removeItem persisted: itemId=$itemId');
+    } catch (e) {
+      debugPrint('[PackingNotifier] removeItem failed: itemId=$itemId error=$e');
+      state = state.copyWith(categories: prevCategories);
+      rethrow;
     }
   }
 
   Future<void> removeCategory(String categoryId) async {
     final tripId = state.tripId;
+    final prevCategories = state.categories;
+    final targetCat = prevCategories.where((c) => c.id == categoryId).firstOrNull;
     final cats = state.categories.where((c) => c.id != categoryId).toList();
     state = state.copyWith(categories: cats);
 
-    if (tripId != null) {
-      await ref.read(packingRepositoryProvider).deleteCategory(tripId, categoryId);
+    if (tripId == null) {
+      debugPrint('[PackingNotifier] removeCategory skipped: tripId is null (categoryId=$categoryId)');
+      return;
+    }
+    try {
+      await ref.read(packingRepositoryProvider).deleteCategory(
+            tripId,
+            categoryId,
+            categoryName: targetCat?.name,
+          );
+      debugPrint('[PackingNotifier] removeCategory persisted: tripId=$tripId categoryId=$categoryId');
+    } catch (e) {
+      debugPrint('[PackingNotifier] removeCategory failed: tripId=$tripId categoryId=$categoryId error=$e');
+      state = state.copyWith(categories: prevCategories);
+      rethrow;
     }
   }
 

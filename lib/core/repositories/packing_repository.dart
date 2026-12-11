@@ -44,6 +44,7 @@ const Map<String, List<String>> _kDefaultItems = {
 /// RLS policies enforce per-trip member access.
 class PackingRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
+  static final Set<String> _seededTripIds = {};
 
   // ────────────────────────────────────────────────────────────────
   // READ
@@ -64,6 +65,9 @@ class PackingRepository {
           .toList();
 
       if (rows.isEmpty) {
+        if (_seededTripIds.contains(tripId)) {
+          return [];
+        }
         // Auto-seed default items for brand-new trips
         await seedDefaultItems(tripId);
         return _defaultCategories(tripId);
@@ -248,16 +252,25 @@ class PackingRepository {
   }
 
   /// Deletes all packing items under a specific category for a trip.
-  Future<void> deleteCategory(String tripId, String categoryId) async {
+  Future<void> deleteCategory(
+    String tripId,
+    String categoryId, {
+    String? categoryName,
+  }) async {
     try {
+      final categories = <String>{
+        categoryId,
+        if (categoryName != null && categoryName.trim().isNotEmpty)
+          categoryName.trim(),
+      }.toList();
       final deleted = await _supabase
           .from('packing_items')
           .delete()
           .eq('trip_id', tripId)
-          .eq('category', categoryId)
+          .inFilter('category', categories)
           .select('id');
       debugPrint(
-        '[PackingRepository] deleteCategory($categoryId) removed ${deleted.length} rows',
+        '[PackingRepository] deleteCategory($categories) removed ${deleted.length} rows',
       );
     } on PostgrestException catch (e) {
       debugPrint('[PackingRepository] deleteCategory PostgrestException: ${e.message}');
@@ -286,6 +299,7 @@ class PackingRepository {
       if (rows.isNotEmpty) {
         await _supabase.from('packing_items').insert(rows);
       }
+      _seededTripIds.add(tripId);
     } catch (e) {
       debugPrint('[PackingRepository] seedDefaultItems error: $e');
     }
@@ -403,7 +417,9 @@ class PackingRepository {
       }
     }
 
-    final categories = _kDefaultCategories.map((catDef) {
+    final categories = _kDefaultCategories
+        .where((catDef) => (grouped[catDef.id] ?? []).isNotEmpty)
+        .map((catDef) {
       return PackingCategory(
         id: catDef.id,
         name: catDef.name,

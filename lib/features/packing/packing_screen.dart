@@ -3231,16 +3231,18 @@ class _SmartSuggestionBanner extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
               child: Row(
                 children: [
-                  Text(
-                    suggestions
-                        .take(2)
-                        .map((s) => '${s.icon} ${s.text}')
-                        .join('  ·  '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Colors.white54,
+                  Flexible(
+                    child: Text(
+                      suggestions
+                          .take(2)
+                          .map((s) => '${s.icon} ${s.text}')
+                          .join('  ·  '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.white54,
+                      ),
                     ),
                   ),
                   if (suggestions.length > 2)
