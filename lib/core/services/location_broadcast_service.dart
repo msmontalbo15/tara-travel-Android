@@ -106,7 +106,7 @@ class LocationBroadcastService {
     // Subscribe to device GPS stream
     _gpsSubscription = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
+        accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 3,
       ),
     ).listen(_onGpsUpdate, onError: (err) {
@@ -224,6 +224,11 @@ class LocationBroadcastService {
       return; // Do not broadcast location in Ghost Mode
     }
 
+    // Discard noisy indoor/cell-tower GPS jumps (>35m accuracy) once we have a fix
+    if (lastPos != null && pos.accuracy > 35.0) {
+      return;
+    }
+
     final speedKmh = pos.speed * 3.6; // m/s to km/h
 
     // Interval & displacement thresholds based on speed
@@ -235,16 +240,16 @@ class LocationBroadcastService {
       displacementMeters = 50.0;
     } else if (speedKmh < 3.0) {
       // Stationary
-      intervalSec = 60;
-      displacementMeters = 25.0;
+      intervalSec = 15;
+      displacementMeters = 15.0;
     } else if (speedKmh < 15.0) {
       // Walking / Jogging
-      intervalSec = 15;
-      displacementMeters = 10.0;
+      intervalSec = 8;
+      displacementMeters = 8.0;
     } else {
       // Driving / Transit
       intervalSec = 5;
-      displacementMeters = 30.0;
+      displacementMeters = 20.0;
     }
 
     bool shouldSend = false;
